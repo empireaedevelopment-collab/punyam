@@ -292,3 +292,34 @@ img, video, iframe, canvas {
     margin-top: 0 !important;
   }
 }
+
+/* Clean browser print / Save-as-PDF output (hides site chrome so only report prints) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body > header,
+  body > footer,
+  .bottom-nav-container,
+  [data-html2canvas-ignore="true"] {
+    display: none !important;
+  }
+
+  main,
+  main > .container {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}

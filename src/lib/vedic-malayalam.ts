@@ -325,6 +325,7 @@ export interface ReportUiCopy {
     northChart: string;
     southChart: string;
     share: string;
+    print: string;
     downloadPdf: string;
     preparingPdf: string;
   };
@@ -526,6 +527,7 @@ export const REPORT_UI_COPY: Record<ReportLanguage, ReportUiCopy> = {
       northChart: 'North Indian Chart',
       southChart: 'South Indian Chart',
       share: 'Share',
+      print: 'Print',
       downloadPdf: 'Download Full PDF',
       preparingPdf: 'Preparing PDF...',
     },
@@ -744,6 +746,7 @@ export const REPORT_UI_COPY: Record<ReportLanguage, ReportUiCopy> = {
       northChart: 'ഉത്തരേന്ത്യൻ ചാർട്ട്',
       southChart: 'ദക്ഷിണേന്ത്യൻ രാശിചക്രം',
       share: 'പങ്കിടുക',
+      print: 'പ്രിന്റ്',
       downloadPdf: 'പൂർണ്ണ PDF ഡൗൺലോഡ് ചെയ്യുക',
       preparingPdf: 'PDF തയ്യാറാക്കുന്നു...',
     },

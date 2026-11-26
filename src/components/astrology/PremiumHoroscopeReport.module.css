@@ -17,7 +17,7 @@
   font-size: 13.8px;
   line-height: 1.82;
   letter-spacing: 0;
-  word-spacing: -0.01em;
+  word-spacing: normal;
 }
 
 .wrapperMalayalam .houseDesc,
@@ -26,7 +26,18 @@
   font-size: 13px;
   line-height: 1.78;
   letter-spacing: 0;
-  word-spacing: -0.01em;
+  word-spacing: normal;
+}
+
+.wrapperMalayalam .coverBrandEyebrow,
+.wrapperMalayalam .coverPreparedLabel,
+.wrapperMalayalam .coverMetaLabel,
+.wrapperMalayalam .chapterEyebrow,
+.wrapperMalayalam .infoLabel,
+.wrapperMalayalam .houseNumBadge,
+.wrapperMalayalam .table th {
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .wrapperMalayalam .wellnessDisclaimer,
@@ -34,6 +45,7 @@
   font-size: 12.2px;
   line-height: 1.75;
   letter-spacing: 0;
+  word-spacing: normal;
 }
 
 .wrapperMalayalam .reportDocumentPdf .grid2 {
@@ -270,10 +282,10 @@
 
 .coverTitle {
   font-family: 'Playfair Display', Georgia, serif;
-  font-size: clamp(28px, 4.5vw, 40px);
+  font-size: 36px;
   font-weight: 700;
   color: #2c241b;
-  line-height: 1.2;
+  line-height: 1.24;
   margin-bottom: 10px;
 }
 
@@ -285,14 +297,17 @@
 }
 
 .coverPreparedBox {
-  display: inline-block;
-  min-width: min(100%, 380px);
-  padding: 20px 32px;
+  display: block;
+  width: 100%;
+  max-width: 500px;
+  margin: 0 auto 32px;
+  padding: 20px 28px;
   background: #ffffff;
-  border: 1px solid #e0cea8;
   border-top: 3px solid #b5843c;
+  border-right: 1px solid #e0cea8;
+  border-bottom: 1px solid #e0cea8;
+  border-left: 1px solid #e0cea8;
   border-radius: 10px;
-  margin-bottom: 32px;
   box-shadow: 0 4px 16px rgba(181, 132, 60, 0.08);
 }
 
@@ -307,10 +322,12 @@
 
 .coverCustomerName {
   font-family: 'Playfair Display', Georgia, serif;
-  font-size: clamp(24px, 4vw, 32px);
+  font-size: 28px;
   font-weight: 700;
   color: #2c241b;
+  line-height: 1.3;
   margin-bottom: 8px;
+  word-break: break-word;
 }
 
 .coverBirthLine {
@@ -473,13 +490,15 @@
   -webkit-hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
   overflow-wrap: break-word;
-  word-spacing: -0.02em;
+  word-spacing: normal;
 }
 
 /* Welcome Box */
 .welcomeCard {
   background: linear-gradient(135deg, #fcf8f0 0%, #fffdf9 100%);
-  border: 1px solid #e5d4b3;
+  border-top: 1px solid #e5d4b3;
+  border-right: 1px solid #e5d4b3;
+  border-bottom: 1px solid #e5d4b3;
   border-left: 4px solid #b5843c;
   border-radius: 10px;
   padding: 24px 28px;
@@ -520,18 +539,21 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 18px;
+  align-items: stretch;
 }
 
 .grid3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 14px;
+  align-items: stretch;
 }
 
 .grid4 {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 12px;
+  align-items: stretch;
 }
 
 .infoCard {
@@ -539,6 +561,7 @@
   border: 1px solid #eae0cc;
   border-radius: 9px;
   padding: 14px 16px;
+  height: 100%;
 }
 
 .infoCardWhite {
@@ -546,6 +569,7 @@
   border: 1px solid #e5d8be;
   border-radius: 9px;
   padding: 16px 18px;
+  height: 100%;
 }
 
 .infoLabel {
@@ -687,11 +711,13 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  height: 100%;
 }
 
 .houseTop {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
@@ -730,22 +756,25 @@
   -webkit-hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
   overflow-wrap: break-word;
-  word-spacing: -0.02em;
+  word-spacing: normal;
 }
 
 /* Yoga & Dosha Cards */
 .yogaCard {
   background: #faf6f0;
-  border: 1px solid #e6dac2;
+  border-top: 1px solid #e6dac2;
+  border-right: 1px solid #e6dac2;
+  border-bottom: 1px solid #e6dac2;
   border-left: 3px solid #b5843c;
   border-radius: 9px;
   padding: 16px 18px;
+  height: 100%;
 }
 
 .yogaHeader {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
@@ -770,12 +799,13 @@
   border: 1px solid #e6dac2;
   border-radius: 10px;
   padding: 18px 20px;
+  height: 100%;
 }
 
 .doshaHeader {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
@@ -802,7 +832,7 @@
   -webkit-hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
   overflow-wrap: break-word;
-  word-spacing: -0.02em;
+  word-spacing: normal;
 }
 
 .doshaBlockLabel {
@@ -817,6 +847,7 @@
   border: 1px solid #e6dac2;
   border-radius: 10px;
   padding: 22px;
+  height: 100%;
 }
 
 .bulletList {
@@ -847,7 +878,7 @@
   -webkit-hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
   overflow-wrap: break-word;
-  word-spacing: -0.02em;
+  word-spacing: normal;
 }
 
 .bulletMarker {
@@ -881,7 +912,7 @@
   hyphens: auto;
   -webkit-hyphens: auto;
   overflow-wrap: break-word;
-  word-spacing: -0.02em;
+  word-spacing: normal;
 }
 
 /* Dasha Highlight Banner */
@@ -928,7 +959,9 @@
 
 .pillarCard {
   background: #faf6f0;
-  border: 1px solid #e5d8be;
+  border-top: 1px solid #e5d8be;
+  border-right: 1px solid #e5d8be;
+  border-bottom: 1px solid #e5d8be;
   border-left: 4px solid #b5843c;
   border-radius: 10px;
   padding: 16px 20px;
@@ -1011,7 +1044,7 @@
   -webkit-hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
   overflow-wrap: break-word;
-  word-spacing: -0.02em;
+  word-spacing: normal;
 }
 
 .disclaimerBox strong {
@@ -1056,6 +1089,12 @@
   }
   .coverFrameInner {
     padding: 28px 18px 24px;
+  }
+  .coverTitle {
+    font-size: 25px;
+  }
+  .coverCustomerName {
+    font-size: 22px;
   }
   .section {
     padding: 24px 18px;

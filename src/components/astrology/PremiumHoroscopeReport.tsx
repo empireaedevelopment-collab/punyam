@@ -18,6 +18,7 @@ import {
   Sun,
   Calendar,
   Download,
+  Printer,
   Share2,
   Edit3,
   Award,
@@ -36,6 +37,7 @@ import {
   REPORT_UI_COPY,
   type ReportLanguage,
 } from '../../lib/vedic-malayalam';
+import { exportPremiumHoroscopePdf } from '../../lib/report-pdf-exporter';
 import BirthChartSvg from './BirthChartSvg';
 import QrCodeSvg from './QrCodeSvg';
 import styles from './PremiumHoroscopeReport.module.css';
@@ -83,48 +85,23 @@ export default function PremiumHoroscopeReportView({
 
   const handleDownloadPdf = async () => {
     setIsGeneratingPdf(true);
-    await new Promise((resolve) => setTimeout(resolve, 180));
-
-    const element = document.getElementById('punyam-premium-report');
-    if (!element) {
-      setIsGeneratingPdf(false);
-      return;
-    }
-
     try {
-      const html2pdf = (await import('html2pdf.js')).default;
-      const safeName = (report.customer.name || 'Punyam')
-        .replace(/[^a-zA-Z0-9]+/g, '_')
-        .replace(/^_|_$/g, '');
-      const langSuffix = language === 'ml' ? 'Malayalam' : 'English';
-
-      const opt = {
-        margin: [10, 10, 12, 10] as [number, number, number, number],
-        filename: `${safeName}_Punyam_Vedic_Horoscope_${langSuffix}.pdf`,
-        image: { type: 'jpeg' as const, quality: 0.96 },
-        html2canvas: {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: '#ffffff',
-          logging: false,
-        },
-        jsPDF: {
-          unit: 'mm' as const,
-          format: 'a4' as const,
-          orientation: 'portrait' as const,
-        },
-        pagebreak: {
-          mode: ['css', 'legacy'] as const,
-          avoid: `.${styles.avoidBreak}`,
-        },
-      };
-
-      await html2pdf().set(opt).from(element).save();
+      await exportPremiumHoroscopePdf(report, language);
     } catch (err) {
       console.error('Failed to generate PDF:', err);
-      alert('Unable to generate PDF in this browser. You can also use Print -> Save as PDF.');
+      alert(
+        language === 'ml'
+          ? 'PDF തയ്യാറാക്കാൻ കഴിഞ്ഞില്ല. ദയവായി Print ബട്ടൺ ഉപയോഗിച്ച് Save as PDF തിരഞ്ഞെടുക്കുക.'
+          : 'Unable to generate PDF in this browser. You can also click Print -> Save as PDF.'
+      );
     } finally {
       setIsGeneratingPdf(false);
+    }
+  };
+
+  const handlePrint = () => {
+    if (typeof window !== 'undefined') {
+      window.print();
     }
   };
 
@@ -228,6 +205,9 @@ export default function PremiumHoroscopeReportView({
           <button type="button" onClick={handleShare} className={styles.actionBtnOutline}>
             <Share2 size={15} /> {copy.actionBar.share}
           </button>
+          <button type="button" onClick={handlePrint} className={styles.actionBtnOutline}>
+            <Printer size={15} /> {copy.actionBar.print}
+          </button>
           <button
             type="button"
             onClick={handleDownloadPdf}
@@ -265,10 +245,7 @@ export default function PremiumHoroscopeReportView({
       {/* ====================================================================
           EXPORTABLE PREMIUM REPORT DOCUMENT
          ==================================================================== */}
-      <article
-        id="punyam-premium-report"
-        className={`${styles.reportDocument} ${isGeneratingPdf ? styles.reportDocumentPdf : ''}`}
-      >
+      <article id="punyam-premium-report" className={styles.reportDocument}>
         {/* ==================== COVER PAGE ==================== */}
         <header className={styles.coverPage}>
           <div className={styles.coverFrameOuter}>
@@ -291,7 +268,10 @@ export default function PremiumHoroscopeReportView({
 
               <div className={styles.coverPreparedBox}>
                 <div className={styles.coverPreparedLabel}>{copy.cover.preparedFor}</div>
-                <div className={styles.coverCustomerName}>{viewReport.customer.name}</div>
+                <div className={styles.coverCustomerName}>
+                  {(viewReport.customer.name || '').trim() ||
+                    (language === 'ml' ? 'ജാതകൻ' : 'Valued Seeker')}
+                </div>
                 <div className={styles.coverBirthLine}>
                   {viewReport.customer.dobFormatted} &bull; {viewReport.customer.tobFormatted} &bull;{' '}
                   {viewReport.customer.place}

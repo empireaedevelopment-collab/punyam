@@ -265,7 +265,7 @@ export default function InstantReportPage() {
 
   return (
     <div className="container section-padding">
-      <div className={`text-center ${styles.heroSection}`}>
+      <div className={`text-center ${styles.heroSection}`} data-html2canvas-ignore="true">
         <div className={styles.subtitle}>
           <span className={styles.line}></span>
           <Sparkles size={16} />
@@ -283,6 +283,7 @@ export default function InstantReportPage() {
         <div>
           {previewNotice && (
             <div
+              data-html2canvas-ignore="true"
               style={{
                 maxWidth: '1040px',
                 margin: '0 auto 16px',
