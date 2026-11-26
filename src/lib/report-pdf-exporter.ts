@@ -552,77 +552,139 @@ function buildCoverPageHtml(
   const isMl = lang === 'ml';
   const customerName = (report.customer.name || '').trim() || (isMl ? 'ജാതകൻ' : 'Valued Seeker');
   const tocHeading = isMl ? 'ഈ 10 ഭാഗങ്ങളുള്ള പ്രീമിയം പതിപ്പിൽ' : 'INSIDE THIS 10-SECTION EDITION';
+  const brandSubline = isMl
+    ? 'www.punyam.store • ആധികാരിക വേദ ജ്യോതിഷ പതിപ്പ്'
+    : 'www.punyam.store • Authentic Sidereal Jyotisha Edition';
 
   const tocLeft = copy.chapters.slice(0, 5);
   const tocRight = copy.chapters.slice(5, 10);
+  const tocItemCell = (ch: { num: number; label: string } | undefined, padSide: string) => {
+    if (!ch) return `<td style="width:50%;padding:${padSide};"></td>`;
+    const numStr = String(ch.num).padStart(2, '0');
+    return `
+      <td style="width:50%;padding:${padSide};vertical-align:middle;">
+        <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+          <tr>
+            <td style="width:26px;vertical-align:middle;padding:0;">
+              <div style="width:20px;height:18px;line-height:18px;border-radius:4px;background:#efe2c6;color:#8a5e1f;font-size:9.5px;font-weight:700;text-align:center;">${numStr}</div>
+            </td>
+            <td style="vertical-align:middle;font-size:11px;color:#3d352c;line-height:1.4;padding:0;">${esc(ch.label)}</td>
+          </tr>
+        </table>
+      </td>
+    `;
+  };
+
   const tocRows = tocLeft
     .map(
       (ch, idx) => `
       <tr>
-        <td style="width:50%;padding:3px 10px 3px 0;font-size:11px;color:#4a4238;line-height:1.45;vertical-align:top;">${ch.num}. ${esc(ch.label)}</td>
-        <td style="width:50%;padding:3px 0 3px 10px;font-size:11px;color:#4a4238;line-height:1.45;vertical-align:top;">${tocRight[idx] ? `${tocRight[idx].num}. ${esc(tocRight[idx].label)}` : ''}</td>
+        ${tocItemCell(ch, '4px 10px 4px 0')}
+        ${tocItemCell(tocRight[idx], '4px 0 4px 10px')}
       </tr>
     `
     )
     .join('');
 
   return `
-    <div style="width:${PAGE_W}px;height:${PAGE_H}px;padding:28px;box-sizing:border-box;background:#ffffff;font-family:${bodyFont};color:#2c241b;overflow:hidden;">
+    <div style="width:${PAGE_W}px;height:${PAGE_H}px;padding:26px;box-sizing:border-box;background:#ffffff;font-family:${bodyFont};color:#2c241b;overflow:hidden;">
       <div style="width:100%;height:100%;border:2px solid #b5843c;border-radius:8px;padding:10px;box-sizing:border-box;background:#faf3e4;">
-        <div style="width:100%;height:100%;border:1px solid #d9bf8c;border-radius:4px;background:#fffdf9;padding:28px 32px 24px;box-sizing:border-box;">
+        <div style="width:100%;height:100%;border:1px solid #d9bf8c;border-radius:4px;background:#fffdf9;padding:24px 30px 22px;box-sizing:border-box;">
           <table style="width:100%;height:100%;border-collapse:collapse;table-layout:fixed;">
-            <!-- Top / Main Centered Cover Area -->
+
+            <!-- ROW 1: TOP HEADER BAR (Logo Left + Brand Identity + Report Stamp Right) -->
             <tr>
-              <td style="vertical-align:middle;text-align:center;padding-bottom:16px;">
-
-                <!-- Punyam Emblem -->
-                <div style="width:94px;height:94px;border-radius:47px;margin:0 auto 14px;padding:4px;box-sizing:border-box;background:#b5843c;">
-                  ${
-                    logoDataUrl
-                      ? `<img src="${logoDataUrl}" width="86" height="86" style="display:block;width:86px;height:86px;border-radius:43px;object-fit:cover;background:#ffffff;" />`
-                      : `<div style="width:86px;height:86px;border-radius:43px;background:#ffffff;line-height:86px;font-weight:700;font-size:14px;color:#9c6c26;text-align:center;">PUNYAM</div>`
-                  }
-                </div>
-
-                <div style="font-size:11px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '2.6px'};color:#9c6c26;margin-bottom:8px;">
-                  ${esc(copy.cover.eyebrow)}
-                </div>
-
-                <!-- Ornamental Gold Rule -->
-                <table style="margin:0 auto 16px;border-collapse:collapse;">
+              <td style="height:1px;vertical-align:top;padding-bottom:16px;border-bottom:1.5px solid #dfc89e;">
+                <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
                   <tr>
-                    <td style="width:72px;border-bottom:1px solid #c7a15a;height:8px;"></td>
+                    <td style="width:66px;vertical-align:middle;padding:0;">
+                      ${
+                        logoDataUrl
+                          ? `<img src="${logoDataUrl}" width="62" height="62" style="display:block;width:62px;height:62px;object-fit:contain;" />`
+                          : `<div style="width:62px;height:62px;border-radius:31px;border:2px solid #b5843c;background:#fffdf9;line-height:58px;font-weight:700;font-size:11px;color:#9c6c26;text-align:center;">PUNYAM</div>`
+                      }
+                    </td>
+                    <td style="vertical-align:middle;padding:0 12px 0 14px;text-align:left;">
+                      <div style="font-size:11.5px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '2px'};color:#9c6c26;line-height:1.35;margin-bottom:3px;">
+                        ${esc(copy.cover.eyebrow)}
+                      </div>
+                      <div style="font-size:10.5px;color:#6b5e4c;line-height:1.35;">
+                        ${esc(brandSubline)}
+                      </div>
+                    </td>
+                    <td style="width:195px;vertical-align:middle;text-align:right;padding:0;">
+                      <div style="background:#faf3e4;border:1px solid #e1c58d;border-radius:7px;padding:7px 11px;text-align:right;box-sizing:border-box;">
+                        <div style="font-size:8.5px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '0.8px'};color:#9c6c26;line-height:1.3;margin-bottom:2px;">
+                          ${esc(copy.cover.reportId)}
+                        </div>
+                        <div style="font-size:10.8px;font-weight:700;color:#2c241b;line-height:1.3;">
+                          ${esc(report.meta.reportId)}
+                        </div>
+                        <div style="font-size:9.2px;color:#6b5e4c;line-height:1.3;margin-top:2px;">
+                          ${esc(report.meta.generatedDateFormatted)}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- ROW 2: STRAIGHT ALIGNED COVER BODY (Title + Full-Width Customer Card + Full-Width Contents) -->
+            <tr>
+              <td style="vertical-align:middle;text-align:center;padding:22px 0;">
+
+                <!-- Ornamental Gold Divider -->
+                <table style="margin:0 auto 14px;border-collapse:collapse;">
+                  <tr>
+                    <td style="width:80px;border-bottom:1px solid #c7a15a;height:8px;"></td>
                     <td style="padding:0 12px;color:#b5843c;font-size:14px;line-height:1;">&#10022;</td>
-                    <td style="width:72px;border-bottom:1px solid #c7a15a;height:8px;"></td>
+                    <td style="width:80px;border-bottom:1px solid #c7a15a;height:8px;"></td>
                   </tr>
                 </table>
 
-                <div style="font-family:${headingFont};font-size:${isMl ? '25px' : '31px'};font-weight:700;color:#2c241b;line-height:1.28;letter-spacing:0;margin:0 auto 10px;max-width:580px;">
+                <!-- Report Title & Subtitle -->
+                <div style="font-family:${headingFont};font-size:${isMl ? '25px' : '31px'};font-weight:700;color:#2c241b;line-height:1.26;letter-spacing:0;margin:0 auto 10px;max-width:600px;">
                   ${esc(copy.cover.title)}
                 </div>
-                <div style="font-size:12.8px;color:#6b5e4c;line-height:1.55;margin:0 auto 24px;max-width:530px;">
+                <div style="font-size:12.5px;color:#6b5e4c;line-height:1.55;margin:0 auto 26px;max-width:550px;">
                   ${esc(copy.cover.subtitle)}
                 </div>
 
-                <!-- Customer Name Box (uniform border + solid top gold strip, explicit px sizing) -->
-                <div style="width:520px;margin:0 auto 24px;background:#ffffff;border:1px solid #e0cea8;border-radius:10px;overflow:hidden;text-align:center;box-sizing:border-box;">
+                <!-- Full-Width Customer Card (exact same left/right alignment as Header, TOC & Footer) -->
+                <div style="width:100%;margin:0 0 22px;background:#ffffff;border:1px solid #e0cea8;border-radius:10px;overflow:hidden;text-align:center;box-sizing:border-box;">
                   <div style="height:4px;background:#b5843c;width:100%;"></div>
-                  <div style="padding:18px 24px 20px;">
-                    <div style="font-size:10.5px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '1.8px'};color:#9c6c26;margin-bottom:7px;">
+                  <div style="padding:18px 24px 16px;">
+                    <div style="font-size:10px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '1.8px'};color:#9c6c26;margin-bottom:6px;">
                       ${esc(copy.cover.preparedFor)}
                     </div>
-                    <div style="font-family:${headingFont};font-size:27px;font-weight:700;color:#2c241b;line-height:1.3;letter-spacing:0;margin-bottom:8px;word-break:break-word;">
+                    <div style="font-family:${headingFont};font-size:28px;font-weight:700;color:#2c241b;line-height:1.28;letter-spacing:0;word-break:break-word;">
                       ${esc(customerName)}
                     </div>
-                    <div style="font-size:12.5px;color:#5c5346;line-height:1.45;">
-                      ${esc(report.customer.dobFormatted)} &bull; ${esc(report.customer.tobFormatted)} &bull; ${esc(report.customer.place)}
-                    </div>
+                  </div>
+                  <div style="background:#fcf8f0;border-top:1px solid #ece0c8;padding:11px 16px;">
+                    <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+                      <tr>
+                        <td style="width:30%;vertical-align:top;padding:0 10px;border-right:1px solid #e7d9bc;text-align:center;">
+                          <div style="font-size:8.5px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '0.7px'};color:#8a785f;margin-bottom:2px;">${esc(copy.welcome.fields.dob)}</div>
+                          <div style="font-size:11.5px;font-weight:600;color:#2c241b;line-height:1.35;">${esc(report.customer.dobFormatted)}</div>
+                        </td>
+                        <td style="width:26%;vertical-align:top;padding:0 10px;border-right:1px solid #e7d9bc;text-align:center;">
+                          <div style="font-size:8.5px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '0.7px'};color:#8a785f;margin-bottom:2px;">${esc(copy.welcome.fields.tob)}</div>
+                          <div style="font-size:11.5px;font-weight:600;color:#2c241b;line-height:1.35;">${esc(report.customer.tobFormatted)}</div>
+                        </td>
+                        <td style="width:44%;vertical-align:top;padding:0 10px;text-align:center;">
+                          <div style="font-size:8.5px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '0.7px'};color:#8a785f;margin-bottom:2px;">${esc(copy.welcome.fields.place)}</div>
+                          <div style="font-size:11.5px;font-weight:600;color:#2c241b;line-height:1.35;word-break:break-word;">${esc(report.customer.place)}</div>
+                        </td>
+                      </tr>
+                    </table>
                   </div>
                 </div>
 
-                <!-- 10-Section Edition Overview -->
-                <div style="width:560px;margin:0 auto;padding:13px 18px;box-sizing:border-box;background:#faf6f0;border:1px solid #e6dac2;border-radius:8px;text-align:left;">
-                  <div style="font-size:10px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '1.4px'};color:#9c6c26;margin-bottom:7px;">
+                <!-- Full-Width 10-Section Edition Overview -->
+                <div style="width:100%;padding:14px 18px;box-sizing:border-box;background:#faf6f0;border:1px solid #e6dac2;border-radius:8px;text-align:left;">
+                  <div style="font-size:9.8px;font-weight:700;text-transform:${isMl ? 'none' : 'uppercase'};letter-spacing:${isMl ? '0' : '1.4px'};color:#9c6c26;padding-bottom:7px;margin-bottom:7px;border-bottom:1px solid #e6dac2;">
                     ${esc(tocHeading)}
                   </div>
                   <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
@@ -633,9 +695,9 @@ function buildCoverPageHtml(
               </td>
             </tr>
 
-            <!-- Bottom Metadata + Verification QR Code (guaranteed zero overlap) -->
+            <!-- ROW 3: BOTTOM METADATA + VERIFICATION QR CODE -->
             <tr>
-              <td style="height:1px;vertical-align:bottom;padding-top:16px;border-top:1px solid #dfd0b2;text-align:left;">
+              <td style="height:1px;vertical-align:bottom;padding-top:16px;border-top:1.5px solid #dfc89e;text-align:left;">
                 <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
                   <tr>
                     <td style="vertical-align:middle;padding-right:14px;">
@@ -662,7 +724,7 @@ function buildCoverPageHtml(
                         </tr>
                       </table>
                     </td>
-                    <td style="width:210px;vertical-align:middle;">
+                    <td style="width:215px;vertical-align:middle;">
                       <div style="background:#ffffff;border:1px solid #e0cea8;border-radius:8px;padding:7px 9px;box-sizing:border-box;">
                         <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
                           <tr>

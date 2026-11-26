@@ -250,31 +250,60 @@ export default function PremiumHoroscopeReportView({
         <header className={styles.coverPage}>
           <div className={styles.coverFrameOuter}>
             <div className={styles.coverFrameInner}>
-              <div className={styles.coverLogoRing}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/logo.png" alt="Punyam Logo" className={styles.coverLogoImg} />
-              </div>
-
-              <div className={styles.coverBrandEyebrow}>{copy.cover.eyebrow}</div>
-
-              <div className={styles.coverOrnament}>
-                <span className={styles.coverOrnamentLine} />
-                <Sparkles size={16} color="#B5843C" />
-                <span className={styles.coverOrnamentLine} />
-              </div>
-
-              <h1 className={styles.coverTitle}>{copy.cover.title}</h1>
-              <p className={styles.coverSubtitle}>{copy.cover.subtitle}</p>
-
-              <div className={styles.coverPreparedBox}>
-                <div className={styles.coverPreparedLabel}>{copy.cover.preparedFor}</div>
-                <div className={styles.coverCustomerName}>
-                  {(viewReport.customer.name || '').trim() ||
-                    (language === 'ml' ? 'ജാതകൻ' : 'Valued Seeker')}
+              {/* Top Header Bar: Logo Left + Brand Title + Report Stamp Right */}
+              <div className={styles.coverHeaderBar}>
+                <div className={styles.coverHeaderBrand}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/logo.png" alt="Punyam Logo" className={styles.coverHeaderLogo} />
+                  <div className={styles.coverBrandText}>
+                    <div className={styles.coverBrandEyebrow}>{copy.cover.eyebrow}</div>
+                    <div className={styles.coverBrandTagline}>
+                      {language === 'ml'
+                        ? 'www.punyam.store • ആധികാരിക വേദ ജ്യോതിഷ പതിപ്പ്'
+                        : 'www.punyam.store • Authentic Sidereal Jyotisha Edition'}
+                    </div>
+                  </div>
                 </div>
-                <div className={styles.coverBirthLine}>
-                  {viewReport.customer.dobFormatted} &bull; {viewReport.customer.tobFormatted} &bull;{' '}
-                  {viewReport.customer.place}
+
+                <div className={styles.coverHeaderStamp}>
+                  <div className={styles.coverStampLabel}>{copy.cover.reportId}</div>
+                  <div className={styles.coverStampValue}>{viewReport.meta.reportId}</div>
+                  <div className={styles.coverStampDate}>{viewReport.meta.generatedDateFormatted}</div>
+                </div>
+              </div>
+
+              <div className={styles.coverBody}>
+                <div className={styles.coverOrnament}>
+                  <span className={styles.coverOrnamentLine} />
+                  <Sparkles size={16} color="#B5843C" />
+                  <span className={styles.coverOrnamentLine} />
+                </div>
+
+                <h1 className={styles.coverTitle}>{copy.cover.title}</h1>
+                <p className={styles.coverSubtitle}>{copy.cover.subtitle}</p>
+
+                <div className={styles.coverPreparedBox}>
+                  <div className={styles.coverPreparedTop}>
+                    <div className={styles.coverPreparedLabel}>{copy.cover.preparedFor}</div>
+                    <div className={styles.coverCustomerName}>
+                      {(viewReport.customer.name || '').trim() ||
+                        (language === 'ml' ? 'ജാതകൻ' : 'Valued Seeker')}
+                    </div>
+                  </div>
+                  <div className={styles.coverBirthGrid}>
+                    <div className={styles.coverBirthItem}>
+                      <span className={styles.coverBirthItemLabel}>{copy.welcome.fields.dob}</span>
+                      <span className={styles.coverBirthItemVal}>{viewReport.customer.dobFormatted}</span>
+                    </div>
+                    <div className={styles.coverBirthItem}>
+                      <span className={styles.coverBirthItemLabel}>{copy.welcome.fields.tob}</span>
+                      <span className={styles.coverBirthItemVal}>{viewReport.customer.tobFormatted}</span>
+                    </div>
+                    <div className={styles.coverBirthItem}>
+                      <span className={styles.coverBirthItemLabel}>{copy.welcome.fields.place}</span>
+                      <span className={styles.coverBirthItemVal}>{viewReport.customer.place}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
