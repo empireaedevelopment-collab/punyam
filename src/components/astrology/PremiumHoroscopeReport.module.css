@@ -1,0 +1,1087 @@
+.wrapper {
+  max-width: 1040px;
+  margin: 0 auto;
+  color: #2c241b;
+  font-family: 'Inter', 'Noto Sans Malayalam', 'Nirmala UI', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.wrapperMalayalam h1,
+.wrapperMalayalam h2,
+.wrapperMalayalam h3,
+.wrapperMalayalam h4 {
+  font-family: 'Noto Serif Malayalam', 'Noto Sans Malayalam', 'Nirmala UI', Georgia, serif;
+  letter-spacing: 0;
+}
+
+.wrapperMalayalam .bodyText {
+  font-size: 13.8px;
+  line-height: 1.82;
+  letter-spacing: 0;
+  word-spacing: -0.01em;
+}
+
+.wrapperMalayalam .houseDesc,
+.wrapperMalayalam .doshaBlock,
+.wrapperMalayalam .bulletItem {
+  font-size: 13px;
+  line-height: 1.78;
+  letter-spacing: 0;
+  word-spacing: -0.01em;
+}
+
+.wrapperMalayalam .wellnessDisclaimer,
+.wrapperMalayalam .disclaimerBox {
+  font-size: 12.2px;
+  line-height: 1.75;
+  letter-spacing: 0;
+}
+
+.wrapperMalayalam .reportDocumentPdf .grid2 {
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+/* Top Action Bar (hidden during PDF export) */
+.actionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #ffffff;
+  border: 1px solid #e5dec9;
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 4px 16px rgba(156, 108, 38, 0.06);
+}
+
+.actionGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.chartToggle {
+  display: inline-flex;
+  background: #faf6f0;
+  border: 1px solid #e5dec9;
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.chartToggleBtn {
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #6b5e4c;
+  transition: all 0.2s ease;
+}
+
+.chartToggleBtnActive {
+  background: #b5843c;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(181, 132, 60, 0.25);
+}
+
+.actionBtnPrimary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  background: #b5843c;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  transition: background 0.2s ease;
+}
+
+.actionBtnPrimary:hover:not(:disabled) {
+  background: #9c6c26;
+}
+
+.actionBtnPrimary:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.actionBtnOutline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 8px;
+  background: #fffdf9;
+  color: #8a5e1f;
+  border: 1px solid #d9c398;
+  font-size: 13px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.actionBtnOutline:hover {
+  background: #faf3e4;
+  border-color: #b5843c;
+}
+
+/* Sticky 10-Section Navigation Bar (screen only) */
+.chapterNav {
+  position: sticky;
+  top: 76px;
+  z-index: 20;
+  background: rgba(255, 253, 249, 0.96);
+  border: 1px solid #e5dec9;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 24px;
+  box-shadow: 0 6px 20px rgba(44, 36, 27, 0.06);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.chapterPill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5c5346;
+  background: #faf6f0;
+  border: 1px solid #ebe2cf;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.chapterPill:hover {
+  border-color: #b5843c;
+  color: #9c6c26;
+  background: #f6ecda;
+}
+
+.chapterPillActive {
+  background: #b5843c;
+  color: #ffffff;
+  border-color: #b5843c;
+}
+
+.chapterPillNum {
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+/* Main Report Document Container */
+.reportDocument {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #e5dec9;
+  box-shadow: 0 12px 40px rgba(44, 36, 27, 0.07);
+  overflow: hidden;
+}
+
+.reportDocumentPdf {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+.reportDocumentPdf .section {
+  padding: 26px 28px;
+}
+
+/* ============================================================================
+   COVER PAGE (GOLD-THEMED LUXURY DESIGN)
+   ============================================================================ */
+.coverPage {
+  background: linear-gradient(160deg, #fffdf9 0%, #faf3e4 52%, #f4e6c9 100%);
+  padding: 36px;
+  position: relative;
+  border-bottom: 3px solid #b5843c;
+}
+
+.coverFrameOuter {
+  border: 2px solid #b5843c;
+  padding: 10px;
+  border-radius: 6px;
+  background: rgba(255, 253, 249, 0.72);
+}
+
+.coverFrameInner {
+  border: 1px solid #d9bf8c;
+  padding: 44px 36px 36px;
+  border-radius: 4px;
+  text-align: center;
+  position: relative;
+}
+
+.coverLogoRing {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  margin: 0 auto 18px;
+  padding: 5px;
+  background: linear-gradient(135deg, #d4af37, #b5843c, #e5c682);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(181, 132, 60, 0.25);
+}
+
+.coverLogoImg {
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #ffffff;
+  display: block;
+}
+
+.coverBrandEyebrow {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 3.2px;
+  text-transform: uppercase;
+  color: #9c6c26;
+  margin-bottom: 10px;
+}
+
+.coverOrnament {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 12px auto 22px;
+}
+
+.coverOrnamentLine {
+  width: 64px;
+  height: 1px;
+  background: #c7a15a;
+}
+
+.coverTitle {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: clamp(28px, 4.5vw, 40px);
+  font-weight: 700;
+  color: #2c241b;
+  line-height: 1.2;
+  margin-bottom: 10px;
+}
+
+.coverSubtitle {
+  font-size: 14.5px;
+  color: #6b5e4c;
+  letter-spacing: 0.4px;
+  margin-bottom: 30px;
+}
+
+.coverPreparedBox {
+  display: inline-block;
+  min-width: min(100%, 380px);
+  padding: 20px 32px;
+  background: #ffffff;
+  border: 1px solid #e0cea8;
+  border-top: 3px solid #b5843c;
+  border-radius: 10px;
+  margin-bottom: 32px;
+  box-shadow: 0 4px 16px rgba(181, 132, 60, 0.08);
+}
+
+.coverPreparedLabel {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  color: #9c6c26;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.coverCustomerName {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: clamp(24px, 4vw, 32px);
+  font-weight: 700;
+  color: #2c241b;
+  margin-bottom: 8px;
+}
+
+.coverBirthLine {
+  font-size: 13.5px;
+  color: #6b5e4c;
+}
+
+.coverFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 12px;
+  padding-top: 24px;
+  border-top: 1px solid #dfd0b2;
+  text-align: left;
+}
+
+.coverMetaGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(150px, 1fr));
+  gap: 14px 28px;
+  flex: 1;
+}
+
+.coverMetaLabel {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: #8a785f;
+  margin-bottom: 3px;
+  font-weight: 600;
+}
+
+.coverMetaValue {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #2c241b;
+}
+
+.coverQrBox {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #ffffff;
+  border: 1px solid #e0cea8;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.coverQrText {
+  font-size: 11px;
+  color: #6b5e4c;
+  line-height: 1.45;
+  max-width: 118px;
+}
+
+.coverQrText strong {
+  display: block;
+  color: #9c6c26;
+  font-size: 11.5px;
+  margin-bottom: 2px;
+}
+
+/* ============================================================================
+   SECTIONS & CHAPTER HEADERS
+   ============================================================================ */
+.section {
+  padding: 36px 40px;
+  border-bottom: 1px solid #ede5d4;
+  scroll-margin-top: 145px;
+}
+
+.section:last-child {
+  border-bottom: none;
+}
+
+.pdfPageBreak {
+  page-break-before: always;
+  break-before: page;
+}
+
+.avoidBreak {
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.chapterHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 24px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid #f0e6d2;
+  page-break-after: avoid;
+  break-after: avoid;
+}
+
+.chapterBadge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #c79a52, #9c6c26);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(181, 132, 60, 0.25);
+}
+
+.chapterEyebrow {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1.8px;
+  color: #9c6c26;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.chapterTitle {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 25px;
+  font-weight: 700;
+  color: #2c241b;
+  line-height: 1.25;
+}
+
+.subHeading {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 19px;
+  font-weight: 600;
+  color: #2c241b;
+  margin: 26px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  page-break-after: avoid;
+  break-after: avoid;
+}
+
+.subHeadingFirst {
+  margin-top: 0;
+}
+
+.subHeadingIcon {
+  color: #b5843c;
+  flex-shrink: 0;
+}
+
+.bodyText {
+  font-size: 14.5px;
+  line-height: 1.72;
+  color: #4a4238;
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+  overflow-wrap: break-word;
+  word-spacing: -0.02em;
+}
+
+/* Welcome Box */
+.welcomeCard {
+  background: linear-gradient(135deg, #fcf8f0 0%, #fffdf9 100%);
+  border: 1px solid #e5d4b3;
+  border-left: 4px solid #b5843c;
+  border-radius: 10px;
+  padding: 24px 28px;
+  margin-bottom: 28px;
+}
+
+.welcomeTitle {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 20px;
+  color: #9c6c26;
+  margin-bottom: 10px;
+}
+
+.welcomePoints {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 20px;
+  margin-top: 14px;
+}
+
+.welcomePoint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  color: #4a4238;
+  line-height: 1.5;
+}
+
+.welcomeDot {
+  color: #b5843c;
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+/* Grids & Info Cards */
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+}
+
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.grid4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.infoCard {
+  background: #faf6f0;
+  border: 1px solid #eae0cc;
+  border-radius: 9px;
+  padding: 14px 16px;
+}
+
+.infoCardWhite {
+  background: #fffdf9;
+  border: 1px solid #e5d8be;
+  border-radius: 9px;
+  padding: 16px 18px;
+}
+
+.infoLabel {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: #8a785f;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.infoValue {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: #2c241b;
+}
+
+.infoSub {
+  font-size: 12.5px;
+  color: #6b5e4c;
+  margin-top: 3px;
+}
+
+/* Chart Panel */
+.chartShowcase {
+  display: grid;
+  grid-template-columns: minmax(280px, 420px) 1fr;
+  gap: 24px;
+  align-items: center;
+  background: #fffdf9;
+  border: 1px solid #e5d8be;
+  border-radius: 12px;
+  padding: 24px;
+}
+
+.chartInfoStack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chartHeaderRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+/* Tables */
+.tableWrap {
+  overflow-x: auto;
+  border: 1px solid #e5dec9;
+  border-radius: 10px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.table th {
+  background: #faf3e4;
+  color: #8a5e1f;
+  font-weight: 700;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  padding: 12px 14px;
+  text-align: left;
+  border-bottom: 2px solid #e5d4b3;
+}
+
+.table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid #f0e8d8;
+  color: #2c241b;
+  vertical-align: middle;
+}
+
+.table tr:last-child td {
+  border-bottom: none;
+}
+
+.tableRowActive td {
+  background: #fdf6e7;
+  font-weight: 600;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pillGold {
+  background: #f6ead2;
+  color: #8a5e1f;
+  border: 1px solid #e1c58d;
+}
+
+.pillGreen {
+  background: #eaf7ef;
+  color: #1f7a44;
+  border: 1px solid #bce4cb;
+}
+
+.pillAmber {
+  background: #fef5e5;
+  color: #a66315;
+  border: 1px solid #f4d299;
+}
+
+.pillRed {
+  background: #fdeeee;
+  color: #b5322a;
+  border: 1px solid #f5c2be;
+}
+
+.pillMuted {
+  background: #f4f1ea;
+  color: #6b5e4c;
+  border: 1px solid #e2dac9;
+}
+
+/* House Cards */
+.houseCard {
+  background: #fffdf9;
+  border: 1px solid #e8dec8;
+  border-radius: 10px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.houseTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.houseNumBadge {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #9c6c26;
+  background: #f7eedc;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.houseTitle {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 16.5px;
+  font-weight: 600;
+  color: #2c241b;
+}
+
+.houseMeta {
+  font-size: 12px;
+  color: #7c6d58;
+}
+
+.houseDesc {
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: #4a4238;
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+  overflow-wrap: break-word;
+  word-spacing: -0.02em;
+}
+
+/* Yoga & Dosha Cards */
+.yogaCard {
+  background: #faf6f0;
+  border: 1px solid #e6dac2;
+  border-left: 3px solid #b5843c;
+  border-radius: 9px;
+  padding: 16px 18px;
+}
+
+.yogaHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.yogaName {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 17px;
+  font-weight: 600;
+  color: #2c241b;
+}
+
+.yogaRule {
+  font-size: 12.5px;
+  color: #8a5e1f;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+.doshaCard {
+  background: #fffdf9;
+  border: 1px solid #e6dac2;
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+
+.doshaHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f0e8d8;
+}
+
+.doshaTitle {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 17px;
+  font-weight: 600;
+  color: #2c241b;
+}
+
+.doshaBlock {
+  margin-top: 9px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #4a4238;
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+  overflow-wrap: break-word;
+  word-spacing: -0.02em;
+}
+
+.doshaBlockLabel {
+  font-weight: 700;
+  color: #8a5e1f;
+  margin-right: 4px;
+}
+
+/* Domain Overview Cards */
+.domainCard {
+  background: #fffdf9;
+  border: 1px solid #e6dac2;
+  border-radius: 10px;
+  padding: 22px;
+}
+
+.bulletList {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.bulletItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13.8px;
+  line-height: 1.6;
+  color: #4a4238;
+}
+
+.bulletItem > span:last-child {
+  flex: 1;
+  min-width: 0;
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+  overflow-wrap: break-word;
+  word-spacing: -0.02em;
+}
+
+.bulletMarker {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b5843c;
+  flex-shrink: 0;
+  margin-top: 8px;
+}
+
+.tagRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.wellnessDisclaimer {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #faf6f0;
+  border: 1px dashed #d4be96;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #6b5e4c;
+  line-height: 1.55;
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
+  word-spacing: -0.02em;
+}
+
+/* Dasha Highlight Banner */
+.dashaHighlight {
+  background: linear-gradient(135deg, #faf3e4 0%, #fffdf9 100%);
+  border: 1px solid #dfc89e;
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+/* Favourable Elements & Panchang */
+.elementRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid #eee5d5;
+  font-size: 13.8px;
+}
+
+.elementRow:last-child {
+  border-bottom: none;
+}
+
+.elementKey {
+  color: #7c6d58;
+  font-weight: 500;
+}
+
+.elementVal {
+  color: #2c241b;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Guidance Pillars (wide cards so justified prose stays tight without wide word gaps) */
+.guidanceGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pillarCard {
+  background: #faf6f0;
+  border: 1px solid #e5d8be;
+  border-left: 4px solid #b5843c;
+  border-radius: 10px;
+  padding: 16px 20px;
+}
+
+.pillarTitle {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 16.5px;
+  color: #9c6c26;
+  margin-bottom: 8px;
+}
+
+/* Consultation CTA */
+.ctaBanner {
+  background: linear-gradient(135deg, #9c6c26 0%, #b5843c 55%, #c99d55 100%);
+  color: #ffffff;
+  border-radius: 12px;
+  padding: 36px 32px;
+  text-align: center;
+  margin-bottom: 28px;
+}
+
+.ctaHeading {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 26px;
+  color: #ffffff;
+  margin-bottom: 12px;
+}
+
+.ctaQuote {
+  max-width: 680px;
+  margin: 0 auto 24px;
+  font-size: 15.5px;
+  line-height: 1.7;
+  color: #fffaf0;
+}
+
+.ctaButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #ffffff;
+  color: #8a5e1f;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  padding: 14px 30px;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(44, 36, 27, 0.16);
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.ctaButton:hover {
+  background: #fffaf0;
+  transform: translateY(-1px);
+}
+
+/* About & Disclaimer Footer */
+.aboutBox {
+  background: #faf6f0;
+  border: 1px solid #e5dec9;
+  border-radius: 10px;
+  padding: 22px 26px;
+  margin-bottom: 18px;
+}
+
+.disclaimerBox {
+  background: #f7f5f0;
+  border: 1px solid #e5e0d5;
+  border-radius: 10px;
+  padding: 18px 22px;
+  font-size: 12.5px;
+  color: #6b6359;
+  line-height: 1.65;
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+  overflow-wrap: break-word;
+  word-spacing: -0.02em;
+}
+
+.disclaimerBox strong {
+  color: #4a4238;
+}
+
+.spin {
+  animation: punyamSpin 1s linear infinite;
+}
+
+@keyframes punyamSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media print {
+  .actionBar,
+  .chapterNav {
+    display: none !important;
+  }
+  .reportDocument {
+    border: none !important;
+    box-shadow: none !important;
+  }
+}
+
+@media (max-width: 860px) {
+  .chartShowcase {
+    grid-template-columns: 1fr;
+  }
+  .grid3, .grid4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .welcomePoints {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .coverPage {
+    padding: 18px;
+  }
+  .coverFrameInner {
+    padding: 28px 18px 24px;
+  }
+  .section {
+    padding: 24px 18px;
+  }
+  .grid2, .grid3, .grid4, .coverMetaGrid {
+    grid-template-columns: 1fr;
+  }
+  .coverFooter {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .chapterNav {
+    top: 62px;
+  }
+}
+
+@media (max-width: 520px) {
+  .bodyText,
+  .houseDesc,
+  .doshaBlock,
+  .bulletItem > span:last-child,
+  .wellnessDisclaimer,
+  .disclaimerBox {
+    text-align: left;
+    hyphens: none;
+    -webkit-hyphens: none;
+    word-spacing: normal;
+  }
+}

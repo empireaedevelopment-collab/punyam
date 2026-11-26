@@ -1,376 +1,606 @@
 "use client";
 
-import React from 'react';
-import styles from './report.module.css';
-import { 
-  Sparkles, 
-  User, 
-  MapPin, 
-  Calendar, 
-  Clock, 
-  Star, 
-  Moon, 
-  Sun, 
-  Activity, 
-  Briefcase, 
-  Heart, 
-  BookOpen, 
-  Users, 
-  Compass, 
-  ShieldAlert,
-  Info
-} from 'lucide-react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  Globe,
+  Loader2,
+  MapPin,
+  Sparkles,
+  User,
+  ArrowRight,
+} from 'lucide-react';
+import {
+  CITY_CATALOG,
+  type PremiumHoroscopeReport,
+} from '../../../lib/vedic-astrology';
+import type { ReportLanguage } from '../../../lib/vedic-malayalam';
+import PremiumHoroscopeReportView from '../../../components/astrology/PremiumHoroscopeReport';
 
-export default function HoroscopeReportPage() {
-  const currentDate = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-  const reportId = "PUN-" + Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+const TIMEZONE_OPTIONS = [
+  { label: 'IST (UTC +05:30)', offset: 330 },
+  { label: 'GST (UTC +04:00)', offset: 240 },
+  { label: 'AST (UTC +03:00)', offset: 180 },
+  { label: 'SGT (UTC +08:00)', offset: 480 },
+  { label: 'AEST (UTC +10:00)', offset: 600 },
+  { label: 'GMT / UTC (+00:00)', offset: 0 },
+  { label: 'EST (UTC -05:00)', offset: -300 },
+  { label: 'PST (UTC -08:00)', offset: -480 },
+];
+
+function HoroscopeReportContent() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+
+  const paramName = (searchParams.get('name') || '').trim();
+  const paramDate = (searchParams.get('date') || '').trim();
+  const paramTime = (searchParams.get('time') || '').trim();
+  const paramGender = (searchParams.get('gender') || 'male').trim();
+  const paramLang: ReportLanguage =
+    (searchParams.get('lang') || '').toLowerCase() === 'ml' ? 'ml' : 'en';
+  const paramCoords = (searchParams.get('coordinates') || '').trim();
+  const paramPlace = (searchParams.get('place') || '').trim();
+  const paramTzOffset = searchParams.get('tzOffset');
+  const paramTimezone = searchParams.get('timezone') || '';
+
+  const matchedUrlCity =
+    CITY_CATALOG.find((c) => c.coords === paramCoords) ||
+    CITY_CATALOG.find(
+      (c) => paramPlace && c.name.toLowerCase().includes(paramPlace.toLowerCase())
+    ) ||
+    null;
+
+  const [formState, setFormState] = useState({
+    name: paramName,
+    gender: paramGender,
+    language: paramLang,
+    date: paramDate,
+    time: paramTime,
+    cityCoords: matchedUrlCity
+      ? matchedUrlCity.coords
+      : paramCoords
+      ? 'custom'
+      : CITY_CATALOG[0].coords,
+    customPlace: !matchedUrlCity ? paramPlace : '',
+    customLat: !matchedUrlCity && paramCoords ? paramCoords.split(',')[0] || '' : '',
+    customLon: !matchedUrlCity && paramCoords ? paramCoords.split(',')[1] || '' : '',
+    customTzOffset:
+      paramTzOffset !== null && !Number.isNaN(Number(paramTzOffset))
+        ? Number(paramTzOffset)
+        : 330,
+  });
+
+  const [report, setReport] = useState<PremiumHoroscopeReport | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const hasUrlBirthParams = Boolean(paramName && paramDate && paramTime);
+  const loading = submitting || (hasUrlBirthParams && !report && !error);
+
+  const fetchReportFromApi = useCallback(
+    async (payload: {
+      name: string;
+      gender: string;
+      date: string;
+      time: string;
+      coordinates: string;
+      place: string;
+      timezone: string;
+      tzOffset: number;
+    }) => {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({
+          name: payload.name,
+          gender: payload.gender,
+          date: payload.date,
+          time: payload.time,
+          coordinates: payload.coordinates,
+          place: payload.place,
+          timezone: payload.timezone,
+          tzOffset: String(payload.tzOffset),
+        });
+        const res = await fetch(`/api/astrology/full-report?${params.toString()}`);
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || 'Failed to generate horoscope report');
+        }
+        setReport(json.data || json);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to generate report.');
+        setReport(null);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    []
+  );
+
+  // Automatically fetch only when real birth details are provided in URL params
+  useEffect(() => {
+    if (!hasUrlBirthParams) return;
+    let cancelled = false;
+
+    const city =
+      CITY_CATALOG.find((c) => c.coords === paramCoords) ||
+      CITY_CATALOG.find(
+        (c) => paramPlace && c.name.toLowerCase().includes(paramPlace.toLowerCase())
+      ) ||
+      null;
+
+    const coordinates = paramCoords || city?.coords || CITY_CATALOG[0].coords;
+    const place = paramPlace || city?.name || CITY_CATALOG[0].name;
+    const tzOffset =
+      paramTzOffset !== null && !Number.isNaN(Number(paramTzOffset))
+        ? Number(paramTzOffset)
+        : city?.tzOffsetMinutes ?? 330;
+    const timezone = paramTimezone || city?.timezoneLabel || 'IST (UTC +05:30)';
+
+    const params = new URLSearchParams({
+      name: paramName,
+      gender: paramGender,
+      date: paramDate,
+      time: paramTime,
+      coordinates,
+      place,
+      timezone,
+      tzOffset: String(tzOffset),
+    });
+
+    fetch(`/api/astrology/full-report?${params.toString()}`)
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || 'Failed to generate horoscope report');
+        }
+        return json.data || json;
+      })
+      .then((data: PremiumHoroscopeReport) => {
+        if (!cancelled) {
+          setReport(data);
+          setError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to generate report.');
+          setReport(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    hasUrlBirthParams,
+    paramName,
+    paramDate,
+    paramTime,
+    paramGender,
+    paramCoords,
+    paramPlace,
+    paramTzOffset,
+    paramTimezone,
+  ]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formState.name.trim() || !formState.date || !formState.time) {
+      setError('Please enter Full Name, Date of Birth, and Time of Birth.');
+      return;
+    }
+
+    let coordinates = formState.cityCoords;
+    let place = '';
+    let timezone = 'IST (UTC +05:30)';
+    let tzOffset = 330;
+
+    if (formState.cityCoords === 'custom') {
+      const lat = Number(formState.customLat);
+      const lon = Number(formState.customLon);
+      if (
+        !formState.customPlace.trim() ||
+        formState.customLat.trim() === '' ||
+        formState.customLon.trim() === '' ||
+        Number.isNaN(lat) ||
+        Number.isNaN(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        setError('Please enter a valid city name, latitude (-90 to 90), and longitude (-180 to 180).');
+        return;
+      }
+      coordinates = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+      place = formState.customPlace.trim();
+      tzOffset = formState.customTzOffset;
+      timezone =
+        TIMEZONE_OPTIONS.find((t) => t.offset === tzOffset)?.label || 'IST (UTC +05:30)';
+    } else {
+      const city =
+        CITY_CATALOG.find((c) => c.coords === formState.cityCoords) || CITY_CATALOG[0];
+      coordinates = city.coords;
+      place = city.name;
+      timezone = city.timezoneLabel;
+      tzOffset = city.tzOffsetMinutes;
+    }
+
+    const query = new URLSearchParams({
+      name: formState.name.trim(),
+      gender: formState.gender,
+      lang: formState.language,
+      date: formState.date,
+      time: formState.time,
+      coordinates,
+      place,
+      timezone,
+      tzOffset: String(tzOffset),
+    });
+
+    router.replace(`/astrology/report?${query.toString()}`, { scroll: false });
+
+    await fetchReportFromApi({
+      name: formState.name.trim(),
+      gender: formState.gender,
+      date: formState.date,
+      time: formState.time,
+      coordinates,
+      place,
+      timezone,
+      tzOffset,
+    });
+  };
 
   return (
-    <div className="container section-padding" style={{ backgroundColor: '#f5f5f5', minHeight: '100vh', padding: '40px 20px' }}>
-      
-      {/* Navigation / Header - Optional back button */}
-      <div style={{ marginBottom: '20px' }}>
-        <Link href="/astrology" className="btn btn-outline" style={{ fontSize: '12px', padding: '8px 16px' }}>
-          &larr; Back to Astrology
-        </Link>
-      </div>
-
-      <div className={styles.reportContainer}>
-        
-        {/* --- SECTION 1: Cover Page --- */}
-        <div className={styles.coverPage}>
-          <div className={styles.logo}>
-            <Sparkles size={32} />
-            PUNYAM
-          </div>
-          <h1 className={styles.reportTitle}>Premium Vedic Horoscope Report</h1>
-          <h2 className={styles.customerName}>Prepared exclusively for: <br/><strong style={{color: 'var(--text-main)'}}>John Doe</strong></h2>
-          
-          <div className={styles.metaInfo}>
-            <div><strong>Date of Generation:</strong> {currentDate}</div>
-            <div><strong>Report ID:</strong> {reportId}</div>
-          </div>
+    <div style={{ backgroundColor: '#f6f2ea', minHeight: '100vh', padding: '32px 16px 64px' }}>
+      <div style={{ maxWidth: '1040px', margin: '0 auto' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginBottom: '20px',
+          }}
+          data-html2canvas-ignore="true"
+        >
+          <Link
+            href="/astrology/instant-report"
+            className="btn btn-outline"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              fontSize: '12.5px',
+              padding: '9px 15px',
+              backgroundColor: '#ffffff',
+            }}
+          >
+            <ArrowLeft size={14} /> Back to Instant Report
+          </Link>
         </div>
 
-        {/* --- SECTION 2: Welcome Note --- */}
-        <div className={styles.section}>
-          <div className={styles.welcomeNote}>
-            <h3 style={{ marginBottom: '10px', color: 'var(--primary-color)' }}>Welcome to your personal astrological guide</h3>
-            <p>This report is based on the birth details you provided and calculated using traditional Vedic astrology principles. It is intended to offer insight and guidance into various aspects of your life journey. For a deeper, personalized interpretation, we encourage you to book a consultation with one of our expert astrologers.</p>
-          </div>
-        </div>
-
-        {/* --- SECTION 3: Customer Details & Basic Horoscope Summary --- */}
-        <div className={styles.section}>
-          <h2 className={styles.sectionTitle}><User size={24} /> Birth Details & Horoscope Summary</h2>
-          <div className={styles.grid2} style={{ marginBottom: '30px' }}>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Full Name</div>
-              <div className={styles.infoValue}>John Doe</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Gender</div>
-              <div className={styles.infoValue}>Male</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Date of Birth</div>
-              <div className={styles.infoValue}>15 August 1990</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Time of Birth</div>
-              <div className={styles.infoValue}>14:30 (2:30 PM)</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Place of Birth</div>
-              <div className={styles.infoValue}>New Delhi, India</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Time Zone</div>
-              <div className={styles.infoValue}>IST (UTC +5:30)</div>
-            </div>
-          </div>
-
-          <h3 style={{ fontSize: '20px', marginBottom: '20px', fontFamily: 'var(--font-playfair)' }}>Astrological Snapshot</h3>
-          <div className={styles.grid3}>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Ascendant (Lagna)</div>
-              <div className={styles.infoValue}>Scorpio</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Moon Sign (Rashi)</div>
-              <div className={styles.infoValue}>Taurus</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Sun Sign</div>
-              <div className={styles.infoValue}>Leo</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Nakshatra</div>
-              <div className={styles.infoValue}>Rohini</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Nakshatra Pada</div>
-              <div className={styles.infoValue}>2</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Birth Tithi</div>
-              <div className={styles.infoValue}>Navami</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Yoga</div>
-              <div className={styles.infoValue}>Dhruva</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Karana</div>
-              <div className={styles.infoValue}>Taitila</div>
-            </div>
-            <div className={styles.infoCard}>
-              <div className={styles.infoLabel}>Weekday</div>
-              <div className={styles.infoValue}>Wednesday</div>
-            </div>
-          </div>
-        </div>
-
-        {/* --- SECTION 4: Planetary Positions --- */}
-        <div className={styles.section}>
-          <h2 className={styles.sectionTitle}><Star size={24} /> Planetary Positions</h2>
-          <div style={{ overflowX: 'auto' }}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Planet</th>
-                  <th>Sign</th>
-                  <th>House</th>
-                  <th>Degree</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><td>Sun</td><td>Leo</td><td>10th</td><td>12° 45'</td></tr>
-                <tr><td>Moon</td><td>Taurus</td><td>7th</td><td>18° 22'</td></tr>
-                <tr><td>Mars</td><td>Aries</td><td>6th</td><td>05° 11'</td></tr>
-                <tr><td>Mercury</td><td>Virgo</td><td>11th</td><td>22° 34'</td></tr>
-                <tr><td>Jupiter</td><td>Cancer</td><td>9th</td><td>14° 09'</td></tr>
-                <tr><td>Venus</td><td>Libra</td><td>12th</td><td>29° 50'</td></tr>
-                <tr><td>Saturn</td><td>Capricorn</td><td>3rd</td><td>08° 15'</td></tr>
-                <tr><td>Rahu</td><td>Gemini</td><td>8th</td><td>11° 02'</td></tr>
-                <tr><td>Ketu</td><td>Sagittarius</td><td>2nd</td><td>11° 02'</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* --- SECTION 5: House-wise Analysis --- */}
-        <div className={styles.section}>
-          <h2 className={styles.sectionTitle}><Activity size={24} /> House-wise Analysis</h2>
-          <p style={{ marginBottom: '30px', color: 'var(--text-muted)' }}>An overview of the key areas of your life based on the 12 houses of your Kundli.</p>
-          
-          <div className={styles.grid2}>
-            <div className={styles.houseCard}>
-              <User className={styles.houseIcon} size={24} />
-              <h4 className={styles.houseTitle}>1st House (Personality & Self)</h4>
-              <p className={styles.houseDesc}>Represents your physical appearance, vitality, and general disposition. A strong placement here indicates robust health and strong leadership qualities.</p>
-            </div>
-            <div className={styles.houseCard}>
-              <Star className={styles.houseIcon} size={24} />
-              <h4 className={styles.houseTitle}>2nd House (Wealth & Speech)</h4>
-              <p className={styles.houseDesc}>Governs your accumulated wealth, family lineage, and speech. Indicates a stable financial foundation with careful planning.</p>
-            </div>
-            <div className={styles.houseCard}>
-              <Briefcase className={styles.houseIcon} size={24} />
-              <h4 className={styles.houseTitle}>10th House (Career & Profession)</h4>
-              <p className={styles.houseDesc}>The house of career, status, and public reputation. Strong influences here suggest significant professional achievements and recognition.</p>
-            </div>
-            <div className={styles.houseCard}>
-              <Heart className={styles.houseIcon} size={24} />
-              <h4 className={styles.houseTitle}>7th House (Marriage & Partnerships)</h4>
-              <p className={styles.houseDesc}>Relates to marriage, business partnerships, and public dealings. Points to a supportive spouse and fruitful collaborative ventures.</p>
-            </div>
-          </div>
-        </div>
-
-        {/* --- SECTION 6: Dasha Timeline & Yogas --- */}
-        <div className={styles.section}>
-          <h2 className={styles.sectionTitle}><Clock size={24} /> Dasha Analysis & Yogas</h2>
-          
-          <div style={{ marginBottom: '40px' }}>
-            <h3 style={{ fontSize: '20px', marginBottom: '20px', fontFamily: 'var(--font-playfair)' }}>Current Mahadasha Overview</h3>
-            <div className={styles.grid2}>
-              <div className={styles.infoCard}>
-                <div className={styles.infoLabel}>Current Mahadasha</div>
-                <div className={styles.infoValue}>Jupiter (Guru)</div>
-              </div>
-              <div className={styles.infoCard}>
-                <div className={styles.infoLabel}>Current Antardasha</div>
-                <div className={styles.infoValue}>Saturn (Shani)</div>
-              </div>
-              <div className={styles.infoCard}>
-                <div className={styles.infoLabel}>Remaining Period</div>
-                <div className={styles.infoValue}>2 Years, 4 Months</div>
-              </div>
-              <div className={styles.infoCard}>
-                <div className={styles.infoLabel}>Next Dasha</div>
-                <div className={styles.infoValue}>Saturn Mahadasha</div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <h3 style={{ fontSize: '20px', marginBottom: '20px', fontFamily: 'var(--font-playfair)' }}>Important Yogas</h3>
-            <ul style={{ listStyleType: 'none', padding: 0 }}>
-              <li style={{ marginBottom: '15px', padding: '15px', backgroundColor: 'var(--bg-color)', borderRadius: '8px' }}>
-                <strong style={{ color: 'var(--primary-color)', display: 'block', marginBottom: '5px' }}>Gajakesari Yoga</strong>
-                <span style={{ fontSize: '14px', color: 'var(--text-muted)' }}>Jupiter and Moon are in mutual angles. This grants intelligence, respect, and prosperity.</span>
-              </li>
-              <li style={{ marginBottom: '15px', padding: '15px', backgroundColor: 'var(--bg-color)', borderRadius: '8px' }}>
-                <strong style={{ color: 'var(--primary-color)', display: 'block', marginBottom: '5px' }}>Ruchaka Yoga</strong>
-                <span style={{ fontSize: '14px', color: 'var(--text-muted)' }}>Mars is in its own sign in a kendra house. Bestows courage, physical strength, and success in competitive fields.</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        {/* --- SECTION 7: Dosha Analysis --- */}
-        <div className={styles.section}>
-          <h2 className={styles.sectionTitle}><ShieldAlert size={24} /> Dosha Analysis</h2>
-          <div className={styles.grid3}>
-            <div className={styles.infoCard} style={{ borderColor: '#e74c3c' }}>
-              <div className={styles.infoLabel}>Mangal Dosha</div>
-              <div className={styles.infoValue} style={{ color: '#e74c3c' }}>Low (Anshik)</div>
-              <p style={{ fontSize: '13px', marginTop: '10px', color: 'var(--text-muted)' }}>Mild influence on marriage timing. Generally nullified after age 28.</p>
-            </div>
-            <div className={styles.infoCard} style={{ borderColor: '#2ecc71' }}>
-              <div className={styles.infoLabel}>Kaal Sarp Dosha</div>
-              <div className={styles.infoValue} style={{ color: '#2ecc71' }}>Not Present</div>
-              <p style={{ fontSize: '13px', marginTop: '10px', color: 'var(--text-muted)' }}>All planets are outside the Rahu-Ketu axis.</p>
-            </div>
-            <div className={styles.infoCard} style={{ borderColor: '#2ecc71' }}>
-              <div className={styles.infoLabel}>Pitra Dosha</div>
-              <div className={styles.infoValue} style={{ color: '#2ecc71' }}>Not Present</div>
-              <p style={{ fontSize: '13px', marginTop: '10px', color: 'var(--text-muted)' }}>Sun and Jupiter are well placed without malefic afflictions.</p>
-            </div>
-          </div>
-        </div>
-
-        {/* --- SECTION 8: Career & Financial Overview --- */}
-        <div className={styles.section}>
-          <h2 className={styles.sectionTitle}><Briefcase size={24} /> Career & Financial Overview</h2>
-          <div className={styles.grid2}>
-            <div>
-              <h3 style={{ fontSize: '18px', marginBottom: '15px', color: 'var(--secondary-color)' }}>Professional Trajectory</h3>
-              <ul style={{ paddingLeft: '20px', color: 'var(--text-muted)', fontSize: '15px' }}>
-                <li style={{ marginBottom: '10px' }}><strong>Strengths:</strong> Analytical thinking, leadership, persistence.</li>
-                <li style={{ marginBottom: '10px' }}><strong>Directions:</strong> Finance, technology, administration, or independent consulting.</li>
-                <li style={{ marginBottom: '10px' }}><strong>Business vs Employment:</strong> Strong tendencies towards eventual entrepreneurship after a period of stable employment.</li>
-              </ul>
-            </div>
-            <div>
-              <h3 style={{ fontSize: '18px', marginBottom: '15px', color: 'var(--secondary-color)' }}>Financial Outlook</h3>
-              <ul style={{ paddingLeft: '20px', color: 'var(--text-muted)', fontSize: '15px' }}>
-                <li style={{ marginBottom: '10px' }}><strong>Wealth Indicators:</strong> Steady accumulation of wealth; real estate investments look favorable.</li>
-                <li style={{ marginBottom: '10px' }}><strong>Savings:</strong> Disciplined approach to savings, though occasional luxury expenses may arise.</li>
-                <li style={{ marginBottom: '10px' }}><strong>Major Periods:</strong> Significant financial growth expected during the upcoming Saturn Mahadasha.</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-
-        {/* --- SECTION 9: Specific Overviews --- */}
-        <div className={styles.section}>
-          <div className={styles.grid2}>
-            <div>
-              <h2 className={styles.sectionTitle}><Heart size={24} /> Relationships</h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '15px', lineHeight: '1.7' }}>
-                Your chart indicates a deep desire for stability in relationships. You value loyalty and intellectual connection. While early life may see some fluctuations, marriage brings a grounded and supportive partner who will contribute positively to your personal and professional growth.
-              </p>
-            </div>
-            <div>
-              <h2 className={styles.sectionTitle}><Activity size={24} /> Health Overview</h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '15px', lineHeight: '1.7' }}>
-                Overall vitality is strong. However, planetary transits suggest being mindful of digestive health and stress management. Incorporating regular yoga and a balanced diet will yield excellent long-term benefits. (Note: Astrological indications do not replace medical advice).
-              </p>
-            </div>
-          </div>
-          <div className={styles.grid2} style={{ marginTop: '40px' }}>
-            <div>
-              <h2 className={styles.sectionTitle}><BookOpen size={24} /> Education</h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '15px', lineHeight: '1.7' }}>
-                A lifelong learner. You possess a sharp intellect and a penchant for research. Higher education or continuous skill development in technical or analytical fields will be highly rewarding.
-              </p>
-            </div>
-            <div>
-              <h2 className={styles.sectionTitle}><Users size={24} /> Family</h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '15px', lineHeight: '1.7' }}>
-                Family bonds are significant to your overall happiness. You are likely to take on responsibilities early and serve as a pillar of support for your relatives. Harmonious relations with siblings are indicated.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* --- SECTION 10: General & Panchang Snapshot --- */}
-        <div className={styles.section}>
-          <div className={styles.grid2}>
-            <div>
-              <h2 className={styles.sectionTitle}><Compass size={24} /> Favourable Elements</h2>
-              <ul style={{ padding: 0, listStyle: 'none' }}>
-                <li style={{ padding: '10px 0', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Lucky Colours</span>
-                  <span style={{ fontWeight: 500 }}>White, Light Blue, Green</span>
-                </li>
-                <li style={{ padding: '10px 0', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Lucky Numbers</span>
-                  <span style={{ fontWeight: 500 }}>2, 5, 7</span>
-                </li>
-                <li style={{ padding: '10px 0', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Lucky Days</span>
-                  <span style={{ fontWeight: 500 }}>Monday, Wednesday, Friday</span>
-                </li>
-                <li style={{ padding: '10px 0', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Favourable Directions</span>
-                  <span style={{ fontWeight: 500 }}>North, North-West</span>
-                </li>
-              </ul>
-            </div>
-            <div>
-              <h2 className={styles.sectionTitle}><Sun size={24} /> Transit & General Guidance</h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '15px', lineHeight: '1.7', marginBottom: '15px' }}>
-                <strong>Current Transits:</strong> Jupiter's transit is currently blessing your house of fortune, bringing opportunities for travel and learning. Saturn requires patience and hard work in your career sector over the next 18 months.
-              </p>
-              <p style={{ color: 'var(--text-muted)', fontSize: '15px', lineHeight: '1.7' }}>
-                <strong>General Advice:</strong> Trust your intuition, but rely on your analytical skills before making major financial commitments. Cultivating patience will be your greatest asset during challenging planetary periods.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* --- SECTION 11: Call to Action --- */}
-        <div className={styles.section}>
-          <div className={styles.callToAction}>
-            <h3>Ready for deeper insights?</h3>
-            <p style={{ marginBottom: '24px', fontSize: '16px', opacity: 0.9 }}>
-              This report provides a structured overview of your birth chart. For a detailed interpretation tailored to your personal circumstances, you may book a consultation with a Punyam astrologer.
+        {loading ? (
+          <div
+            key="report-loading"
+            style={{
+              backgroundColor: '#ffffff',
+              border: '1px solid #e5dec9',
+              borderRadius: '14px',
+              padding: '64px 24px',
+              textAlign: 'center',
+            }}
+          >
+            <Loader2
+              size={40}
+              style={{
+                color: '#b5843c',
+                margin: '0 auto 14px',
+                animation: 'spin 1s linear infinite',
+              }}
+            />
+            <h2 style={{ fontSize: '22px', marginBottom: '8px' }}>
+              Generating Personalized Vedic Horoscope...
+            </h2>
+            <p style={{ color: '#6b5e4c', fontSize: '14px' }}>
+              Computing birth chart, planetary positions, 12 houses, Yogas, Doshas, Vimshottari
+              Dasha, transits, and Panchang from the provided details.
             </p>
-            <Link href="/astrology" className="btn" style={{ backgroundColor: 'var(--white)', color: 'var(--primary-color)', fontSize: '16px', padding: '14px 32px' }}>
-              Book Expert Consultation
-            </Link>
           </div>
-        </div>
+        ) : report ? (
+          <PremiumHoroscopeReportView
+            key={`report-view-${formState.language}`}
+            report={report}
+            initialLanguage={formState.language}
+            showEditButton
+            onEditDetails={() => {
+              setReport(null);
+              router.replace('/astrology/report', { scroll: false });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : (
+          <div
+            key="report-form"
+            style={{
+              maxWidth: '720px',
+              margin: '0 auto',
+              backgroundColor: '#ffffff',
+              borderTop: '4px solid #b5843c',
+              borderRight: '1px solid #e5dec9',
+              borderBottom: '1px solid #e5dec9',
+              borderLeft: '1px solid #e5dec9',
+              borderRadius: '14px',
+              padding: '32px',
+              boxShadow: '0 8px 28px rgba(44, 36, 27, 0.06)',
+            }}
+          >
+            <div style={{ textAlign: 'center', marginBottom: '26px' }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '1.8px',
+                  color: '#9c6c26',
+                  marginBottom: '8px',
+                }}
+              >
+                <Sparkles size={15} /> Dynamic Vedic Horoscope Generator
+              </div>
+              <h1 style={{ fontSize: '28px', marginBottom: '8px' }}>
+                Enter Birth Details to Generate Report
+              </h1>
+              <p style={{ fontSize: '14px', color: '#6b5e4c' }}>
+                No static or hardcoded chart is shown. Enter exact birth details below to compute
+                and download your personalized 10-chapter Punyam Vedic Horoscope Report.
+              </p>
+            </div>
 
-        {/* --- SECTION 12: About & Disclaimer --- */}
-        <div className={styles.disclaimer}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '15px', color: 'var(--primary-color)', fontWeight: 600 }}>
-            <Info size={16} /> About Punyam
+            {error && (
+              <div
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  marginBottom: '18px',
+                  fontSize: '13.5px',
+                }}
+              >
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '6px' }}>
+                  Full Name *
+                </label>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <User size={18} style={{ position: 'absolute', left: '13px', color: '#9c6c26' }} />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter full name"
+                    value={formState.name}
+                    onChange={(e) => setFormState({ ...formState, name: e.target.value })}
+                    style={{ width: '100%', padding: '12px 14px 12px 40px', borderRadius: '8px', border: '1px solid #d9cfb8', fontSize: '15px' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '6px' }}>
+                    Date of Birth *
+                  </label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Calendar size={18} style={{ position: 'absolute', left: '13px', color: '#9c6c26' }} />
+                    <input
+                      type="date"
+                      required
+                      value={formState.date}
+                      onChange={(e) => setFormState({ ...formState, date: e.target.value })}
+                      style={{ width: '100%', padding: '12px 14px 12px 40px', borderRadius: '8px', border: '1px solid #d9cfb8', fontSize: '15px' }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '6px' }}>
+                    Time of Birth *
+                  </label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Clock size={18} style={{ position: 'absolute', left: '13px', color: '#9c6c26' }} />
+                    <input
+                      type="time"
+                      required
+                      value={formState.time}
+                      onChange={(e) => setFormState({ ...formState, time: e.target.value })}
+                      style={{ width: '100%', padding: '12px 14px 12px 40px', borderRadius: '8px', border: '1px solid #d9cfb8', fontSize: '15px' }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '6px' }}>
+                    Gender
+                  </label>
+                  <select
+                    value={formState.gender}
+                    onChange={(e) => setFormState({ ...formState, gender: e.target.value })}
+                    style={{ width: '100%', padding: '12px 14px', borderRadius: '8px', border: '1px solid #d9cfb8', fontSize: '15px', backgroundColor: '#fff' }}
+                  >
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '6px' }}>
+                    Report Language / ഭാഷ
+                  </label>
+                  <select
+                    value={formState.language}
+                    onChange={(e) =>
+                      setFormState({ ...formState, language: e.target.value as ReportLanguage })
+                    }
+                    style={{ width: '100%', padding: '12px 14px', borderRadius: '8px', border: '1px solid #d9cfb8', fontSize: '15px', backgroundColor: '#fff' }}
+                  >
+                    <option value="en">English</option>
+                    <option value="ml">മലയാളം (Malayalam)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '6px' }}>
+                  Place of Birth *
+                </label>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <MapPin size={18} style={{ position: 'absolute', left: '13px', color: '#9c6c26' }} />
+                  <select
+                    value={formState.cityCoords}
+                    onChange={(e) => setFormState({ ...formState, cityCoords: e.target.value })}
+                    style={{ width: '100%', padding: '12px 14px 12px 40px', borderRadius: '8px', border: '1px solid #d9cfb8', fontSize: '15px', backgroundColor: '#fff' }}
+                  >
+                    {CITY_CATALOG.map((c) => (
+                      <option key={c.name} value={c.coords}>
+                        {c.name} ({c.timezoneLabel})
+                      </option>
+                    ))}
+                    <option value="custom">Other / Custom Location (Enter Coordinates)</option>
+                  </select>
+                </div>
+              </div>
+
+              {formState.cityCoords === 'custom' && (
+                <div
+                  style={{
+                    backgroundColor: '#faf6f0',
+                    border: '1px solid #e5dec9',
+                    borderRadius: '8px',
+                    padding: '14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                  }}
+                >
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '5px' }}>
+                      Custom Place Name *
+                    </label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <Globe size={16} style={{ position: 'absolute', left: '12px', color: '#9c6c26' }} />
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Thrissur, Kerala"
+                        value={formState.customPlace}
+                        onChange={(e) => setFormState({ ...formState, customPlace: e.target.value })}
+                        style={{ width: '100%', padding: '10px 12px 10px 36px', borderRadius: '6px', border: '1px solid #d9cfb8', fontSize: '14px' }}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '5px' }}>
+                        Latitude *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.0001"
+                        required
+                        placeholder="10.5276"
+                        value={formState.customLat}
+                        onChange={(e) => setFormState({ ...formState, customLat: e.target.value })}
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d9cfb8', fontSize: '14px' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '5px' }}>
+                        Longitude *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.0001"
+                        required
+                        placeholder="76.2144"
+                        value={formState.customLon}
+                        onChange={(e) => setFormState({ ...formState, customLon: e.target.value })}
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d9cfb8', fontSize: '14px' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', color: '#5c5346', marginBottom: '5px' }}>
+                        Time Zone
+                      </label>
+                      <select
+                        value={formState.customTzOffset}
+                        onChange={(e) =>
+                          setFormState({ ...formState, customTzOffset: Number(e.target.value) })
+                        }
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d9cfb8', fontSize: '14px', backgroundColor: '#fff' }}
+                      >
+                        {TIMEZONE_OPTIONS.map((tz) => (
+                          <option key={tz.label} value={tz.offset}>
+                            {tz.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                style={{
+                  width: '100%',
+                  padding: '15px',
+                  fontSize: '14.5px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  marginTop: '6px',
+                }}
+              >
+                Generate Horoscope Report <ArrowRight size={17} />
+              </button>
+            </form>
           </div>
-          <p style={{ maxWidth: '800px', margin: '0 auto 20px', lineHeight: '1.6' }}>
-            Punyam is a premier platform dedicated to providing authentic Vedic astrology services, spiritual products, and guidance to help individuals navigate their life journey with clarity and purpose.
-          </p>
-          <div style={{ width: '50px', height: '1px', backgroundColor: '#ccc', margin: '0 auto 20px' }}></div>
-          <p style={{ maxWidth: '800px', margin: '0 auto', fontSize: '11px', color: '#888', lineHeight: '1.5' }}>
-            <strong>Disclaimer:</strong> Astrology is an interpretive science. This report is provided for informational and guidance purposes only. It should not be treated as a substitute for professional advice in legal, financial, or medical matters. Punyam accepts no liability for any actions taken based on the contents of this report.
-          </p>
-        </div>
-
+        )}
       </div>
     </div>
+  );
+}
+
+export default function HoroscopeReportPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="container section-padding text-center" style={{ color: '#8a785f' }}>
+          Loading Horoscope Report Generator...
+        </div>
+      }
+    >
+      <HoroscopeReportContent />
+    </Suspense>
   );
 }
