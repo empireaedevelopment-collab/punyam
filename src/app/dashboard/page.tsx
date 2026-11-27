@@ -107,7 +107,6 @@ export default function DashboardPage() {
     localStorage.removeItem("token");
     localStorage.removeItem("user_id");
     localStorage.removeItem("user_name");
-    localStorage.removeItem("user_email");
     window.location.href = "/";
   };
 

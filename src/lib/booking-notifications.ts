@@ -6,7 +6,7 @@ export interface BookingNotificationPayload {
   customerEmail?: string;
   customerPhone?: string;
   astrologerName: string;
-  bookingDate: string; // YYYY-MM-DD (IST)
+  bookingDate: string; // YYYY-MM-DD (Asia/Kolkata)
   timeSlot: string; // e.g. "16:00" or "4:00 PM"
   durationMinutes?: number;
   amount?: number;
@@ -79,24 +79,37 @@ export function formatTimeSlotReadable(slot: string): string {
 }
 
 /**
- * Resolves customer email and fallback phone from the Django backend when not already supplied.
+ * Resolves the customer's registered email and WhatsApp phone using existing Django backend APIs
+ * without touching authentication or database models:
+ * 1. Booking record's `user_details` (`GET /api/bookings/{bookingId}/`)
+ * 2. User profile endpoint (`GET /api/auth/profile/?user_id={userId}`)
+ * 3. User detail endpoint (`GET /api/users/{userId}/`)
  */
-export async function resolveCustomerContact(
-  userId?: number | null,
-  existingEmail?: string,
-  existingPhone?: string
-): Promise<{ email: string; phone: string }> {
-  let email = (existingEmail || '').trim();
-  let phone = (existingPhone || '').trim();
+export async function resolveCustomerContact(options: {
+  bookingId?: string;
+  userId?: number | null;
+  existingEmail?: string;
+  existingPhone?: string;
+}): Promise<{ email: string; phone: string }> {
+  let email = (options.existingEmail || '').trim();
+  let phone = (options.existingPhone || '').trim();
 
-  if ((email && phone) || !userId || !Number.isInteger(Number(userId))) {
+  if (email && phone) {
     return { email, phone };
   }
 
-  const candidateUrls = [
-    `${BACKEND_BASE_URL}/api/auth/profile/?user_id=${encodeURIComponent(String(userId))}`,
-    `${BACKEND_BASE_URL}/api/users/${encodeURIComponent(String(userId))}/`,
-  ];
+  const candidateUrls: string[] = [];
+  if (options.bookingId && !options.bookingId.startsWith('CONSULTATION_')) {
+    candidateUrls.push(
+      `${BACKEND_BASE_URL}/api/bookings/${encodeURIComponent(options.bookingId)}/`
+    );
+  }
+  if (options.userId && Number.isInteger(Number(options.userId))) {
+    candidateUrls.push(
+      `${BACKEND_BASE_URL}/api/auth/profile/?user_id=${encodeURIComponent(String(options.userId))}`,
+      `${BACKEND_BASE_URL}/api/users/${encodeURIComponent(String(options.userId))}/`
+    );
+  }
 
   for (const url of candidateUrls) {
     if (email && phone) break;
@@ -111,15 +124,24 @@ export async function resolveCustomerContact(
         data && typeof data.user === 'object' && data.user !== null
           ? (data.user as Record<string, unknown>)
           : null;
+      const userDetails =
+        data && typeof data.user_details === 'object' && data.user_details !== null
+          ? (data.user_details as Record<string, unknown>)
+          : null;
 
       if (!email) {
-        const foundEmail = data.email || nestedUser?.email;
+        const foundEmail = data.email || userDetails?.email || nestedUser?.email;
         if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
           email = foundEmail.trim();
         }
       }
       if (!phone) {
-        const foundPhone = data.phone || data.phone_number || nestedUser?.phone;
+        const foundPhone =
+          data.phone ||
+          data.phone_number ||
+          userDetails?.phone ||
+          userDetails?.phone_number ||
+          nestedUser?.phone;
         if (typeof foundPhone === 'string' && foundPhone.trim()) {
           phone = foundPhone.trim();
         }
@@ -136,7 +158,7 @@ function getSiteUrl(): string {
   return (process.env.NEXT_PUBLIC_SITE_URL || 'https://punyam.store').trim().replace(/\/+$/, '');
 }
 
-function buildEmailContent(
+export function buildEmailContent(
   kind: NotificationKind,
   payload: BookingNotificationPayload,
   reminderDate?: string | null
@@ -164,7 +186,7 @@ function buildEmailContent(
   const reminderNoteHtml =
     !isReminder && reminderDate
       ? `<p style="margin:14px 0 0;padding:10px 14px;background:#faf6f0;border:1px solid #e5d8be;border-radius:6px;font-size:13px;color:#6b5e4c;">
-           We will also send you an automatic reminder on <strong>${escHtml(formatBookingDateReadable(reminderDate))}</strong> (one day before your consultation).
+           We will also send you an automatic reminder on <strong>${escHtml(formatBookingDateReadable(reminderDate))}</strong> at 9:00 AM IST (one day before your consultation).
          </p>`
       : '';
 
@@ -188,24 +210,28 @@ function buildEmailContent(
           <td style="padding:10px 14px;font-weight:700;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.bookingReference)}</td>
         </tr>
         <tr>
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Customer Name</td>
+          <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.customerName)}</td>
+        </tr>
+        <tr style="background:#faf6f0;">
           <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Astrologer</td>
           <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.astrologerName)}</td>
         </tr>
-        <tr style="background:#faf6f0;">
-          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Date</td>
+        <tr>
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Consultation Date</td>
           <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(readableDate)}</td>
         </tr>
-        <tr>
-          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Time Slot</td>
+        <tr style="background:#faf6f0;">
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Time Slot (IST)</td>
           <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(readableTime)}</td>
         </tr>
-        <tr style="background:#faf6f0;">
+        <tr>
           <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Duration</td>
           <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${duration} mins</td>
         </tr>
         ${
           payload.language
-            ? `<tr>
+            ? `<tr style="background:#faf6f0;">
                 <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Language</td>
                 <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.language)}</td>
               </tr>`
@@ -213,13 +239,13 @@ function buildEmailContent(
         }
         ${
           payload.topic
-            ? `<tr style="background:#faf6f0;">
+            ? `<tr>
                 <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Topic</td>
                 <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.topic)}</td>
               </tr>`
             : ''
         }
-        <tr>
+        <tr style="background:#faf6f0;">
           <td style="padding:10px 14px;color:#7c6d58;">Amount Paid</td>
           <td style="padding:10px 14px;font-weight:700;color:#1f7a44;">₹${amount}</td>
         </tr>
@@ -234,7 +260,7 @@ function buildEmailContent(
       </div>
 
       <p style="margin:14px 0 0;font-size:12.5px;line-height:1.6;color:#6b5e4c;text-align:center;">
-        You can join your video consultation from your dashboard (or <a href="${escHtml(callUrl)}" style="color:#9c6c26;">direct room link</a>) starting 5 minutes before the scheduled time.
+        You can join your video consultation from your dashboard (or <a href="${escHtml(callUrl)}" style="color:#9c6c26;">direct call link</a>) starting 5 minutes before the scheduled time.
       </p>
     </div>
 
@@ -246,30 +272,31 @@ function buildEmailContent(
 </html>`.trim();
 
   const textLines = [
-    `${heading}`,
+    heading,
     '',
     intro,
     '',
     `Booking Reference: ${payload.bookingReference}`,
+    `Customer Name: ${payload.customerName}`,
     `Astrologer: ${payload.astrologerName}`,
-    `Date: ${readableDate}`,
-    `Time: ${readableTime}`,
+    `Consultation Date: ${readableDate}`,
+    `Time Slot: ${readableTime}`,
     `Duration: ${duration} mins`,
     payload.language ? `Language: ${payload.language}` : '',
     payload.topic ? `Topic: ${payload.topic}` : '',
     `Amount Paid: ₹${amount}`,
     !isReminder && reminderDate
-      ? `\nReminder Scheduled: You will also receive a reminder on ${formatBookingDateReadable(reminderDate)}.`
+      ? `\nReminder Scheduled: You will also receive a reminder on ${formatBookingDateReadable(reminderDate)} at 9:00 AM IST.`
       : '',
     '',
-    `Join from your dashboard (5 mins before start): ${dashboardUrl}`,
-    `Direct Room Link: ${callUrl}`,
+    `Dashboard Link: ${dashboardUrl}`,
+    `Direct Call Link: ${callUrl}`,
   ].filter(Boolean);
 
   return { subject, html, text: textLines.join('\n') };
 }
 
-function buildWhatsAppMessageText(
+export function buildWhatsAppMessageText(
   kind: NotificationKind,
   payload: BookingNotificationPayload,
   reminderDate?: string | null
@@ -279,28 +306,11 @@ function buildWhatsAppMessageText(
   const duration = payload.durationMinutes || 30;
   const amount = payload.amount ?? 500;
   const dashboardUrl = `${getSiteUrl()}/dashboard`;
+  const callUrl = `${getSiteUrl()}/call/${encodeURIComponent(payload.bookingId)}`;
 
-  if (kind === 'reminder') {
-    return [
-      `🙏 *Namaste ${payload.customerName}!*`,
-      ``,
-      `⏰ *Reminder: Your Punyam Consultation is Tomorrow*`,
-      `• *Booking Ref:* ${payload.bookingReference}`,
-      `• *Astrologer:* ${payload.astrologerName}`,
-      `• *Date:* ${readableDate}`,
-      `• *Time:* ${readableTime}`,
-      `• *Duration:* ${duration} mins`,
-      ``,
-      `Please join from your dashboard 5 minutes before the scheduled time:`,
-      dashboardUrl,
-    ].join('\n');
-  }
-
-  return [
-    `🙏 *Namaste ${payload.customerName}!*`,
-    ``,
-    `✅ *Your Punyam Consultation Booking is Confirmed*`,
+  const detailsLines = [
     `• *Booking Ref:* ${payload.bookingReference}`,
+    `• *Customer:* ${payload.customerName}`,
     `• *Astrologer:* ${payload.astrologerName}`,
     `• *Date:* ${readableDate}`,
     `• *Time:* ${readableTime}`,
@@ -308,12 +318,31 @@ function buildWhatsAppMessageText(
     payload.language ? `• *Language:* ${payload.language}` : '',
     payload.topic ? `• *Topic:* ${payload.topic}` : '',
     `• *Amount Paid:* ₹${amount}`,
+  ].filter(Boolean);
+
+  if (kind === 'reminder') {
+    return [
+      `🙏 *Namaste ${payload.customerName}!*`,
+      '',
+      `⏰ *Reminder: Your Punyam Consultation is Tomorrow*`,
+      ...detailsLines,
+      '',
+      `Join from your dashboard (5 mins before start): ${dashboardUrl}`,
+      `Direct Call Link: ${callUrl}`,
+    ].join('\n');
+  }
+
+  return [
+    `🙏 *Namaste ${payload.customerName}!*`,
+    '',
+    `✅ *Your Punyam Consultation Booking is Confirmed*`,
+    ...detailsLines,
     reminderDate
-      ? `\n🔔 You will also receive a reminder on ${formatBookingDateReadable(reminderDate)} (1 day before).`
+      ? `\n🔔 You will also receive a reminder on ${formatBookingDateReadable(reminderDate)} at 9:00 AM IST (1 day before).`
       : '',
-    ``,
-    `Join from your dashboard 5 minutes before the call:`,
-    dashboardUrl,
+    '',
+    `Dashboard Link: ${dashboardUrl}`,
+    `Direct Call Link: ${callUrl}`,
   ]
     .filter((line) => line !== '')
     .join('\n');
@@ -652,6 +681,8 @@ export async function sendBookingWhatsApp(
           readableDate,
           timeSlot: readableTime,
           durationMinutes: payload.durationMinutes || 30,
+          language: payload.language || '',
+          topic: payload.topic || '',
           amount: payload.amount ?? 500,
           message: messageText,
         }),
@@ -680,4 +711,3 @@ export async function sendBookingWhatsApp(
       'No WhatsApp provider configured (set WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN, Twilio, or WHATSAPP_WEBHOOK_URL)',
   };
 }
-

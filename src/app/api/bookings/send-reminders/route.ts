@@ -5,10 +5,13 @@ import {
   type ChannelDeliveryResult,
 } from '../../../../lib/booking-notifications';
 import {
+  acquireNotificationLock,
   getIstDateString,
   getReminderStorageMode,
-  listScheduledReminders,
-  saveScheduledReminder,
+  getScheduledBookingRecord,
+  listScheduledBookingRecords,
+  releaseNotificationLock,
+  saveScheduledBookingRecord,
   shiftCalendarDate,
 } from '../../../../lib/booking-reminder-store';
 
@@ -22,12 +25,11 @@ const CLOSED_STATUSES = new Set([
   'expired',
   'refunded',
 ]);
-const RECENT_BOOKING_COOLDOWN_MS = 3 * 60 * 60 * 1000; // Avoid double-pinging bookings created <3h ago
 
 function isAuthorized(request: NextRequest): boolean {
   const cronSecret = (process.env.CRON_SECRET || '').trim();
   if (!cronSecret) {
-    // Allow unauthenticated local testing in dev; require CRON_SECRET in production
+    // Allow local dev testing; require CRON_SECRET in production
     return process.env.NODE_ENV !== 'production';
   }
   const authHeader = request.headers.get('authorization') || '';
@@ -52,7 +54,7 @@ async function isBookingClosedInBackend(bookingId: string): Promise<boolean> {
     const data = (await res.json()) as { status?: string };
     return CLOSED_STATUSES.has(String(data?.status || '').toLowerCase());
   } catch {
-    // If backend lookup temporarily fails, do not falsely cancel the reminder
+    // Do not falsely cancel a valid booking if the Django server has a transient network hiccup
     return false;
   }
 }
@@ -68,113 +70,173 @@ async function runReminderJob(request: NextRequest) {
     : getIstDateString(0);
   const targetBookingDateIst = shiftCalendarDate(runDateIst, 1);
   const dryRun = request.nextUrl.searchParams.get('dryRun') === 'true';
-  const force = request.nextUrl.searchParams.get('force') === 'true';
 
-  const allReminders = await listScheduledReminders();
-  const dueReminders = allReminders.filter(
+  const allRecords = await listScheduledBookingRecords();
+  const candidates = allRecords.filter(
     (item) =>
       item.status === 'scheduled' &&
       !item.reminderSentAt &&
       (item.reminderDate === runDateIst || item.bookingDate === targetBookingDateIst)
   );
 
-  const nowMs = Date.now();
   const results: Array<{
     bookingId: string;
     bookingReference: string;
     bookingDate: string;
-    reminderDate: string;
-    action: 'sent' | 'cancelled' | 'skipped-recent' | 'failed' | 'dry-run';
+    reminderDate: string | null;
+    action: 'sent' | 'partial-retry-pending' | 'cancelled' | 'skipped-locked' | 'skipped-duplicate' | 'failed' | 'dry-run';
     email?: ChannelDeliveryResult;
     whatsapp?: ChannelDeliveryResult;
   }> = [];
 
-  for (const item of dueReminders) {
-    // Skip if customer literally just received booking confirmation within the last 3 hours
-    const createdMs = Date.parse(item.createdAt);
-    if (!force && !Number.isNaN(createdMs) && nowMs - createdMs < RECENT_BOOKING_COOLDOWN_MS) {
+  for (const candidate of candidates) {
+    if (dryRun) {
+      const closed = await isBookingClosedInBackend(candidate.bookingId);
       results.push({
-        bookingId: item.bookingId,
-        bookingReference: item.bookingReference,
-        bookingDate: item.bookingDate,
-        reminderDate: item.reminderDate,
-        action: 'skipped-recent',
+        bookingId: candidate.bookingId,
+        bookingReference: candidate.bookingReference,
+        bookingDate: candidate.bookingDate,
+        reminderDate: candidate.reminderDate,
+        action: closed ? 'cancelled' : 'dry-run',
       });
       continue;
     }
 
-    const closed = await isBookingClosedInBackend(item.bookingId);
-    if (closed) {
-      if (!dryRun) {
-        await saveScheduledReminder({
+    // Acquire atomic lock per booking so concurrent cron executions or retries never double-send
+    const lock = await acquireNotificationLock('reminder', candidate.bookingId, 300);
+    if (!lock.acquired) {
+      results.push({
+        bookingId: candidate.bookingId,
+        bookingReference: candidate.bookingReference,
+        bookingDate: candidate.bookingDate,
+        reminderDate: candidate.reminderDate,
+        action: 'skipped-locked',
+      });
+      continue;
+    }
+
+    try {
+      // Re-read fresh state under the lock to guard against race conditions
+      const item = (await getScheduledBookingRecord(candidate.bookingId)) || candidate;
+      if (item.status !== 'scheduled' || item.reminderSentAt) {
+        results.push({
+          bookingId: item.bookingId,
+          bookingReference: item.bookingReference,
+          bookingDate: item.bookingDate,
+          reminderDate: item.reminderDate,
+          action: 'skipped-duplicate',
+        });
+        continue;
+      }
+
+      // Verify live booking status in Django backend before sending
+      const closed = await isBookingClosedInBackend(item.bookingId);
+      if (closed) {
+        await saveScheduledBookingRecord({
           ...item,
           status: 'cancelled',
-          lastError: 'Booking cancelled or closed before reminder date',
+          lastError: 'Booking cancelled or closed in backend before reminder date',
+        });
+        results.push({
+          bookingId: item.bookingId,
+          bookingReference: item.bookingReference,
+          bookingDate: item.bookingDate,
+          reminderDate: item.reminderDate,
+          action: 'cancelled',
+        });
+        continue;
+      }
+
+      // Send only channels not already delivered on an earlier partial attempt (prevents duplicate sends on retry)
+      const emailPromise: Promise<ChannelDeliveryResult> = item.reminderEmailSentAt
+        ? Promise.resolve({
+            status: 'skipped',
+            provider: 'already-sent',
+            reason: `Reminder email already sent at ${item.reminderEmailSentAt}`,
+          })
+        : sendBookingEmail('reminder', item);
+
+      const whatsappPromise: Promise<ChannelDeliveryResult> = item.reminderWhatsAppSentAt
+        ? Promise.resolve({
+            status: 'skipped',
+            provider: 'already-sent',
+            reason: `Reminder WhatsApp already sent at ${item.reminderWhatsAppSentAt}`,
+          })
+        : sendBookingWhatsApp('reminder', item);
+
+      const [emailResult, whatsappResult] = await Promise.all([emailPromise, whatsappPromise]);
+
+      const nowIso = new Date().toISOString();
+      const reminderEmailSentAt =
+        item.reminderEmailSentAt || (emailResult.status === 'sent' ? nowIso : null);
+      const reminderWhatsAppSentAt =
+        item.reminderWhatsAppSentAt || (whatsappResult.status === 'sent' ? nowIso : null);
+
+      const anyFailed = emailResult.status === 'failed' || whatsappResult.status === 'failed';
+      const anyDelivered = Boolean(reminderEmailSentAt || reminderWhatsAppSentAt);
+      const errorSummary = [emailResult.reason, whatsappResult.reason].filter(Boolean).join(' | ');
+
+      if (!anyFailed && anyDelivered) {
+        // Both attempted channels succeeded (or unconfigured channel skipped cleanly)
+        await saveScheduledBookingRecord({
+          ...item,
+          status: 'sent',
+          reminderSentAt: nowIso,
+          reminderEmailSentAt,
+          reminderWhatsAppSentAt,
+          lastError: null,
+        });
+        results.push({
+          bookingId: item.bookingId,
+          bookingReference: item.bookingReference,
+          bookingDate: item.bookingDate,
+          reminderDate: item.reminderDate,
+          action: 'sent',
+          email: emailResult,
+          whatsapp: whatsappResult,
+        });
+      } else if (anyFailed && anyDelivered) {
+        // One channel delivered, the other failed transiently: keep status='scheduled' with delivered timestamp
+        // saved so the next cron retry sends ONLY the failed channel without duplicating the delivered channel.
+        await saveScheduledBookingRecord({
+          ...item,
+          status: 'scheduled',
+          reminderSentAt: null,
+          reminderEmailSentAt,
+          reminderWhatsAppSentAt,
+          lastError: errorSummary || 'Partial channel failure; pending retry',
+        });
+        results.push({
+          bookingId: item.bookingId,
+          bookingReference: item.bookingReference,
+          bookingDate: item.bookingDate,
+          reminderDate: item.reminderDate,
+          action: 'partial-retry-pending',
+          email: emailResult,
+          whatsapp: whatsappResult,
+        });
+      } else {
+        // Neither channel delivered — leave status='scheduled' so cron retry can re-attempt
+        await saveScheduledBookingRecord({
+          ...item,
+          status: 'scheduled',
+          reminderSentAt: null,
+          reminderEmailSentAt,
+          reminderWhatsAppSentAt,
+          lastError: errorSummary || 'No messaging channel delivered',
+        });
+        results.push({
+          bookingId: item.bookingId,
+          bookingReference: item.bookingReference,
+          bookingDate: item.bookingDate,
+          reminderDate: item.reminderDate,
+          action: 'failed',
+          email: emailResult,
+          whatsapp: whatsappResult,
         });
       }
-      results.push({
-        bookingId: item.bookingId,
-        bookingReference: item.bookingReference,
-        bookingDate: item.bookingDate,
-        reminderDate: item.reminderDate,
-        action: 'cancelled',
-      });
-      continue;
-    }
-
-    if (dryRun) {
-      results.push({
-        bookingId: item.bookingId,
-        bookingReference: item.bookingReference,
-        bookingDate: item.bookingDate,
-        reminderDate: item.reminderDate,
-        action: 'dry-run',
-      });
-      continue;
-    }
-
-    const [emailResult, whatsappResult] = await Promise.all([
-      sendBookingEmail('reminder', item),
-      sendBookingWhatsApp('reminder', item),
-    ]);
-
-    const anySent = emailResult.status === 'sent' || whatsappResult.status === 'sent';
-    const anyFailed = emailResult.status === 'failed' || whatsappResult.status === 'failed';
-
-    if (anySent) {
-      await saveScheduledReminder({
-        ...item,
-        status: 'sent',
-        reminderSentAt: new Date().toISOString(),
-        lastError: anyFailed
-          ? [emailResult.reason, whatsappResult.reason].filter(Boolean).join(' | ')
-          : null,
-      });
-      results.push({
-        bookingId: item.bookingId,
-        bookingReference: item.bookingReference,
-        bookingDate: item.bookingDate,
-        reminderDate: item.reminderDate,
-        action: 'sent',
-        email: emailResult,
-        whatsapp: whatsappResult,
-      });
-    } else {
-      await saveScheduledReminder({
-        ...item,
-        lastError:
-          [emailResult.reason, whatsappResult.reason].filter(Boolean).join(' | ') ||
-          'No messaging channel delivered',
-      });
-      results.push({
-        bookingId: item.bookingId,
-        bookingReference: item.bookingReference,
-        bookingDate: item.bookingDate,
-        reminderDate: item.reminderDate,
-        action: 'failed',
-        email: emailResult,
-        whatsapp: whatsappResult,
-      });
+    } finally {
+      await releaseNotificationLock('reminder', candidate.bookingId, lock.token);
     }
   }
 
@@ -184,10 +246,13 @@ async function runReminderJob(request: NextRequest) {
     targetBookingDateIst,
     dryRun,
     storage: getReminderStorageMode(),
-    matched: dueReminders.length,
+    matched: candidates.length,
     sent: results.filter((r) => r.action === 'sent').length,
+    partialRetryPending: results.filter((r) => r.action === 'partial-retry-pending').length,
     cancelled: results.filter((r) => r.action === 'cancelled').length,
-    skipped: results.filter((r) => r.action === 'skipped-recent').length,
+    skipped: results.filter(
+      (r) => r.action === 'skipped-locked' || r.action === 'skipped-duplicate'
+    ).length,
     failed: results.filter((r) => r.action === 'failed').length,
     results,
   });
@@ -200,4 +265,3 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   return runReminderJob(request);
 }
-

@@ -317,9 +317,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
             const customerEmail =
               bookingData?.user_details?.email ||
               bookingData?.user_email ||
-              (typeof window !== "undefined"
-                ? localStorage.getItem("user_email") || ""
-                : "");
+              "";
 
             await fetch("/api/bookings/notify/", {
               method: "POST",

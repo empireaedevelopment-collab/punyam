@@ -74,10 +74,6 @@ export default function AuthPortal() {
         if (name) {
           localStorage.setItem('user_name', name);
         }
-        const email = data.email || data.user?.email || formData.email;
-        if (email) {
-          localStorage.setItem('user_email', email);
-        }
         router.push("/");
       } else {
         setIsLogin(true);
