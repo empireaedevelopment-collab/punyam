@@ -25,7 +25,63 @@ export interface ChannelDeliveryResult {
   reason?: string;
 }
 
-const BACKEND_BASE_URL = 'https://punyam.pythonanywhere.com';
+export interface DjangoBookingDetails {
+  id: string;
+  booking_reference?: string;
+  user?: number;
+  user_details?: {
+    id?: number;
+    email?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    phone?: string | null;
+  } | null;
+  astrologer?: number;
+  astrologer_details?: {
+    id?: number;
+    name?: string | null;
+  } | null;
+  language?: number;
+  language_details?: {
+    name?: string | null;
+  } | null;
+  topic?: number;
+  topic_details?: {
+    name?: string | null;
+  } | null;
+  time_slot?: number;
+  time_slot_details?: {
+    date?: string | null;
+    time?: string | null;
+    start_time?: string | null;
+  } | null;
+  consultation_type?: string | null;
+  duration_minutes?: number | null;
+  amount?: string | number | null;
+  status?: string | null;
+  payment_id?: string | null;
+  payment_completed_at?: string | null;
+  contact_phone?: string | null;
+  notes?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export function getDjangoBackendUrl(): string {
+  const explicit = (process.env.DJANGO_BACKEND_URL || '').trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+
+  const agoraUpstream = (process.env.AGORA_TOKEN_UPSTREAM_URL || '').trim();
+  if (agoraUpstream) {
+    try {
+      return new URL(agoraUpstream).origin;
+    } catch {
+      // Ignore invalid URL
+    }
+  }
+
+  return '';
+}
 
 function escHtml(value: unknown): string {
   return String(value ?? '')
@@ -37,19 +93,13 @@ function escHtml(value: unknown): string {
 }
 
 /**
- * Normalizes an Indian or international phone number into digits-only E.164 without '+'
- * (e.g., "9876543210" -> "919876543210", "+91 98765 43210" -> "919876543210").
+ * Strips formatting from an international phone number to digits-only E.164 without '+'.
+ * Never hardcodes or prepends any country calling code.
  */
 export function normalizeWhatsAppDigits(raw?: string | null): string {
   if (!raw) return '';
   const digits = raw.replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 10 && /^[6-9]/.test(digits)) {
-    return `91${digits}`;
-  }
-  if (digits.length === 11 && digits.startsWith('0')) {
-    return `91${digits.slice(1)}`;
-  }
+  if (digits.length < 8 || digits.length > 15) return '';
   return digits;
 }
 
@@ -80,6 +130,44 @@ export function formatTimeSlotReadable(slot: string): string {
 }
 
 /**
+ * Fetches the authoritative booking record from Django `GET /api/bookings/{booking_id}/`.
+ */
+export async function fetchDjangoBookingDetails(bookingId: string): Promise<{
+  notFound: boolean;
+  hasContactPhoneField: boolean;
+  booking: DjangoBookingDetails | null;
+}> {
+  const backendUrl = getDjangoBackendUrl();
+  if (!backendUrl || !bookingId) {
+    return { notFound: false, hasContactPhoneField: false, booking: null };
+  }
+
+  try {
+    const res = await fetch(
+      `${backendUrl}/api/bookings/${encodeURIComponent(bookingId)}/`,
+      {
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+      }
+    );
+    if (res.status === 404) {
+      return { notFound: true, hasContactPhoneField: false, booking: null };
+    }
+    if (!res.ok) {
+      return { notFound: false, hasContactPhoneField: false, booking: null };
+    }
+    const raw = (await res.json()) as Record<string, unknown>;
+    return {
+      notFound: false,
+      hasContactPhoneField: 'contact_phone' in raw,
+      booking: raw as unknown as DjangoBookingDetails,
+    };
+  } catch {
+    return { notFound: false, hasContactPhoneField: false, booking: null };
+  }
+}
+
+/**
  * Resolves customer contact details strictly from their authoritative sources:
  * - WhatsApp phone: ONLY `Booking.contact_phone` (from `GET /api/bookings/{bookingId}/`
  *   or the booking-entered `contactPhone`). NEVER substitutes `CustomUser.phone`.
@@ -91,54 +179,44 @@ export async function resolveCustomerContact(options: {
   userId?: number | null;
   existingEmail?: string;
   existingContactPhone?: string;
+  prefetchedBooking?: {
+    hasContactPhoneField: boolean;
+    booking: DjangoBookingDetails | null;
+  };
 }): Promise<{ email: string; contactPhone: string }> {
   let email = (options.existingEmail || '').trim();
   let contactPhone = (options.existingContactPhone || '').trim();
 
-  // 1. Query Booking record first for authoritative `Booking.contact_phone` and `user_details.email`
-  if (options.bookingId && !options.bookingId.startsWith('CONSULTATION_')) {
-    try {
-      const res = await fetch(
-        `${BACKEND_BASE_URL}/api/bookings/${encodeURIComponent(options.bookingId)}/`,
-        {
-          headers: { 'Content-Type': 'application/json' },
-          cache: 'no-store',
-        }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as Record<string, unknown>;
-        const userDetails =
-          data && typeof data.user_details === 'object' && data.user_details !== null
-            ? (data.user_details as Record<string, unknown>)
-            : null;
-        const nestedUser =
-          data && typeof data.user === 'object' && data.user !== null
-            ? (data.user as Record<string, unknown>)
-            : null;
+  // 1. Read authoritative `Booking.contact_phone` and `user_details.email` from Booking record
+  const bookingLookup =
+    options.prefetchedBooking ??
+    (options.bookingId
+      ? await fetchDjangoBookingDetails(options.bookingId)
+      : { hasContactPhoneField: false, booking: null });
 
-        // Authoritative WhatsApp source: ONLY Booking.contact_phone (never user_details.phone / user.phone)
-        if ('contact_phone' in data) {
-          contactPhone =
-            typeof data.contact_phone === 'string' ? data.contact_phone.trim() : '';
-        }
+  if (bookingLookup.booking) {
+    // Authoritative WhatsApp source: ONLY Booking.contact_phone (never user_details.phone / CustomUser.phone)
+    if (bookingLookup.hasContactPhoneField) {
+      contactPhone =
+        typeof bookingLookup.booking.contact_phone === 'string'
+          ? bookingLookup.booking.contact_phone.trim()
+          : '';
+    }
 
-        if (!email) {
-          const foundEmail = userDetails?.email || nestedUser?.email || data.email;
-          if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
-            email = foundEmail.trim();
-          }
-        }
+    if (!email) {
+      const foundEmail = bookingLookup.booking.user_details?.email;
+      if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
+        email = foundEmail.trim();
       }
-    } catch {
-      // Fall back to supplied booking-entered contactPhone and user profile email lookup
     }
   }
 
   // 2. If email is still missing, resolve CustomUser.email only (NEVER read CustomUser.phone)
-  if (!email && options.userId && Number.isInteger(Number(options.userId))) {
+  const backendUrl = getDjangoBackendUrl();
+  if (!email && backendUrl && options.userId && Number.isInteger(Number(options.userId))) {
     const userUrls = [
-      `${BACKEND_BASE_URL}/api/auth/profile/?user_id=${encodeURIComponent(String(options.userId))}`,
-      `${BACKEND_BASE_URL}/api/users/${encodeURIComponent(String(options.userId))}/`,
+      `${backendUrl}/api/auth/profile/?user_id=${encodeURIComponent(String(options.userId))}`,
+      `${backendUrl}/api/users/${encodeURIComponent(String(options.userId))}/`,
     ];
 
     for (const url of userUrls) {
@@ -178,8 +256,8 @@ export function buildEmailContent(
 ): { subject: string; html: string; text: string } {
   const readableDate = formatBookingDateReadable(payload.bookingDate);
   const readableTime = formatTimeSlotReadable(payload.timeSlot);
-  const duration = payload.durationMinutes || 30;
-  const amount = payload.amount ?? 500;
+  const duration = Number(payload.durationMinutes) > 0 ? Number(payload.durationMinutes) : null;
+  const amount = Number(payload.amount) > 0 ? Number(payload.amount) : null;
   const dashboardUrl = `${getSiteUrl()}/dashboard`;
   const callUrl = `${getSiteUrl()}/call/${encodeURIComponent(payload.bookingId)}`;
 
@@ -238,10 +316,14 @@ export function buildEmailContent(
           <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Time Slot (IST)</td>
           <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(readableTime)}</td>
         </tr>
-        <tr>
-          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Duration</td>
-          <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${duration} mins</td>
-        </tr>
+        ${
+          duration
+            ? `<tr>
+                <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Duration</td>
+                <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${duration} mins</td>
+              </tr>`
+            : ''
+        }
         ${
           payload.language
             ? `<tr style="background:#faf6f0;">
@@ -258,10 +340,14 @@ export function buildEmailContent(
               </tr>`
             : ''
         }
-        <tr style="background:#faf6f0;">
-          <td style="padding:10px 14px;color:#7c6d58;">Amount Paid</td>
-          <td style="padding:10px 14px;font-weight:700;color:#1f7a44;">₹${amount}</td>
-        </tr>
+        ${
+          amount
+            ? `<tr style="background:#faf6f0;">
+                <td style="padding:10px 14px;color:#7c6d58;">Amount Paid</td>
+                <td style="padding:10px 14px;font-weight:700;color:#1f7a44;">₹${amount}</td>
+              </tr>`
+            : ''
+        }
       </table>
 
       ${reminderNoteHtml}
@@ -294,10 +380,10 @@ export function buildEmailContent(
     `Astrologer: ${payload.astrologerName}`,
     `Consultation Date: ${readableDate}`,
     `Time Slot: ${readableTime}`,
-    `Duration: ${duration} mins`,
+    duration ? `Duration: ${duration} mins` : '',
     payload.language ? `Language: ${payload.language}` : '',
     payload.topic ? `Topic: ${payload.topic}` : '',
-    `Amount Paid: ₹${amount}`,
+    amount ? `Amount Paid: ₹${amount}` : '',
     !isReminder && reminderDate
       ? `\nReminder Scheduled: You will also receive a reminder on ${formatBookingDateReadable(reminderDate)} at 9:00 AM IST.`
       : '',
@@ -316,8 +402,8 @@ export function buildWhatsAppMessageText(
 ): string {
   const readableDate = formatBookingDateReadable(payload.bookingDate);
   const readableTime = formatTimeSlotReadable(payload.timeSlot);
-  const duration = payload.durationMinutes || 30;
-  const amount = payload.amount ?? 500;
+  const duration = Number(payload.durationMinutes) > 0 ? Number(payload.durationMinutes) : null;
+  const amount = Number(payload.amount) > 0 ? Number(payload.amount) : null;
   const dashboardUrl = `${getSiteUrl()}/dashboard`;
   const callUrl = `${getSiteUrl()}/call/${encodeURIComponent(payload.bookingId)}`;
 
@@ -327,10 +413,10 @@ export function buildWhatsAppMessageText(
     `• *Astrologer:* ${payload.astrologerName}`,
     `• *Date:* ${readableDate}`,
     `• *Time:* ${readableTime}`,
-    `• *Duration:* ${duration} mins`,
+    duration ? `• *Duration:* ${duration} mins` : '',
     payload.language ? `• *Language:* ${payload.language}` : '',
     payload.topic ? `• *Topic:* ${payload.topic}` : '',
-    `• *Amount Paid:* ₹${amount}`,
+    amount ? `• *Amount Paid:* ₹${amount}` : '',
   ].filter(Boolean);
 
   if (kind === 'reminder') {
@@ -693,10 +779,10 @@ export async function sendBookingWhatsApp(
           bookingDate: payload.bookingDate,
           readableDate,
           timeSlot: readableTime,
-          durationMinutes: payload.durationMinutes || 30,
+          durationMinutes: payload.durationMinutes ?? null,
           language: payload.language || '',
           topic: payload.topic || '',
-          amount: payload.amount ?? 500,
+          amount: payload.amount ?? null,
           message: messageText,
         }),
       });

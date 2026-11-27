@@ -47,6 +47,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     // Prefilled from the signed-in account. The modal is only mounted in the
     // browser after Book Now is clicked, so localStorage is available here.
     name: typeof window !== "undefined" ? localStorage.getItem("user_name") || "" : "",
+    countryCode: "",
     phone: "",
     topicId: "1",
     notes: ""
@@ -167,10 +168,30 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       return;
     }
 
-    const phone = formData.phone.replace(/\D/g, "");
-    if (!/^[6-9]\d{9}$/.test(phone)) {
-      setFormError("Please enter a valid 10-digit Indian mobile number.");
-      return;
+    // Build international E.164 WhatsApp contact_phone dynamically without hardcoding any country code
+    const rawPhoneInput = formData.phone.trim();
+    const rawCodeInput = formData.countryCode.trim();
+    let contactPhone = "";
+    if (rawPhoneInput.startsWith("+")) {
+      const fullDigits = rawPhoneInput.replace(/\D/g, "");
+      if (!/^[1-9]\d{7,14}$/.test(fullDigits)) {
+        setFormError("Please enter a valid WhatsApp number with country calling code (e.g. +<code and number>).");
+        return;
+      }
+      contactPhone = `+${fullDigits}`;
+    } else {
+      const codeDigits = rawCodeInput.replace(/\D/g, "");
+      const localDigits = rawPhoneInput.replace(/\D/g, "");
+      if (!/^[1-9]\d{0,3}$/.test(codeDigits)) {
+        setFormError("Please enter a valid country calling code (e.g. +91, +971, +44, +1).");
+        return;
+      }
+      const combinedDigits = `${codeDigits}${localDigits}`;
+      if (localDigits.length < 6 || !/^[1-9]\d{7,14}$/.test(combinedDigits)) {
+        setFormError("Please enter a valid WhatsApp mobile number.");
+        return;
+      }
+      contactPhone = `+${combinedDigits}`;
     }
 
     // Every consultation is a scheduled call, so a time slot is required.
@@ -183,14 +204,10 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
 
     setBookingLoading(true);
     try {
-      // The phone number is deliberately NOT sent yet. The API's booking list is
-      // readable by anyone without logging in, so putting it in `notes` made it
-      // public. It goes into a private contact field once the API adds one.
       const noteParts = [`Booking by ${name}`];
       if (formData.notes.trim()) noteParts.push(formData.notes.trim());
 
-      // Step 1: Create booking in backend (persist customer's entered phone in Booking.contact_phone)
-      const contactPhone = `+91${phone}`;
+      // Step 1: Create booking in Django backend (persists Booking.contact_phone)
       const bookingPayload: Record<string, unknown> = {
         user: userId,
         astrologer: astrologerId,
@@ -248,6 +265,13 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         return;
       }
 
+      const createdBookingId = String(bookingData?.id || "").trim();
+      if (!createdBookingId) {
+        setFormError("Booking creation did not return a booking ID. Please try again.");
+        setBookingLoading(false);
+        return;
+      }
+
       // Load Razorpay
       const loadRazorpayScript = (): Promise<boolean> => {
         return new Promise((resolve) => {
@@ -268,10 +292,11 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       }
 
       // Create Razorpay order server-side
+      const bookingAmount = Number(bookingData?.amount ?? bookingPayload.amount);
       const orderRes = await fetch("/api/razorpay/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: 500, bookingId: `CONSULTATION_${Date.now()}` })
+        body: JSON.stringify({ amount: bookingAmount, bookingId: createdBookingId })
       });
       const orderData = await orderRes.json();
       if (!orderRes.ok) {
@@ -289,67 +314,141 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         order_id: orderData.orderId,
         prefill: {
           name: name,
-          contact: `+91${phone}`,
+          contact: contactPhone,
         },
         theme: { color: "#c19b63" },
         handler: async (response: any) => {
-          // Payment successful: send booking confirmation to customer Email & WhatsApp
-          // and schedule automatic day-before reminder when booking is for a future date.
+          // Step 2: Verify Razorpay payment with Django backend before confirming or notifying
+          const accessToken =
+            typeof window !== "undefined" ? localStorage.getItem("token") || "" : "";
+          const verifyHeaders: Record<string, string> = {
+            "Content-Type": "application/json",
+          };
+          if (accessToken) {
+            verifyHeaders["Authorization"] = `Bearer ${accessToken}`;
+          }
+
+          let verifiedBooking: Record<string, any> | null = null;
           try {
+            const verifyRes = await fetch(
+              `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/verify-payment`,
+              {
+                method: "POST",
+                headers: verifyHeaders,
+                body: JSON.stringify({
+                  razorpay_order_id: response?.razorpay_order_id,
+                  razorpay_payment_id: response?.razorpay_payment_id,
+                  razorpay_signature: response?.razorpay_signature,
+                }),
+              }
+            );
+            verifiedBooking = await verifyRes.json().catch(() => null);
+            if (!verifyRes.ok) {
+              setFormError(
+                verifiedBooking?.detail ||
+                  verifiedBooking?.error ||
+                  verifiedBooking?.message ||
+                  "Payment verification failed. Please contact support with your payment ID."
+              );
+              setBookingLoading(false);
+              return;
+            }
+          } catch (verifyErr) {
+            console.error("Payment verification request failed:", verifyErr);
+            setFormError("Unable to verify payment right now. Please check your dashboard or contact support.");
+            setBookingLoading(false);
+            return;
+          }
+
+          // Step 3: Fetch confirmed booking details and send WhatsApp + Email confirmation
+          // Notification failure must never corrupt or block an already confirmed booking.
+          try {
+            let latestBooking: Record<string, any> | null = verifiedBooking;
+            if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
+              try {
+                const detailRes = await fetch(
+                  `/api/backend/bookings/${encodeURIComponent(createdBookingId)}`,
+                  { headers: verifyHeaders }
+                );
+                if (detailRes.ok) {
+                  latestBooking = await detailRes.json();
+                }
+              } catch {
+                // Fall back to verifiedBooking / bookingData
+              }
+            }
+
             const selectedLang =
-              displayLanguages.find((l) => l.id === languageId)?.name || "";
+              latestBooking?.language_details?.name ||
+              displayLanguages.find((l) => l.id === languageId)?.name ||
+              "";
             const selectedTopicObj = displayTopics.find(
               (t: any) => String(t.id) === String(formData.topicId)
             );
             const selectedTopic =
+              latestBooking?.topic_details?.name ||
               selectedTopicObj?.name ||
               selectedTopicObj?.title ||
               selectedTopicObj?.topic ||
               "";
-            const bookingId = String(
-              bookingData?.id ||
-                bookingData?.booking_id ||
-                `CONSULTATION_${Date.now()}`
-            );
+
             const bookingReference = String(
-              bookingData?.booking_reference ||
-                bookingData?.reference ||
-                bookingId
+              latestBooking?.booking_reference ||
+                verifiedBooking?.booking_reference ||
+                bookingData?.booking_reference ||
+                createdBookingId
             );
             const customerEmail =
+              latestBooking?.user_details?.email ||
+              verifiedBooking?.user_details?.email ||
               bookingData?.user_details?.email ||
-              bookingData?.user_email ||
               "";
-
             const resolvedContactPhone =
-              typeof bookingData?.contact_phone === "string" &&
-              bookingData.contact_phone.trim()
-                ? bookingData.contact_phone.trim()
-                : contactPhone;
+              typeof latestBooking?.contact_phone === "string" && latestBooking.contact_phone.trim()
+                ? latestBooking.contact_phone.trim()
+                : typeof verifiedBooking?.contact_phone === "string" && verifiedBooking.contact_phone.trim()
+                  ? verifiedBooking.contact_phone.trim()
+                  : typeof bookingData?.contact_phone === "string" && bookingData.contact_phone.trim()
+                    ? bookingData.contact_phone.trim()
+                    : contactPhone;
 
             await fetch("/api/bookings/notify/", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                bookingId,
+                bookingId: createdBookingId,
                 bookingReference,
                 userId,
                 customerName: name,
                 contactPhone: resolvedContactPhone,
                 customerPhone: resolvedContactPhone,
                 customerEmail,
-                astrologerName,
-                bookingDate: date,
+                astrologerName:
+                  latestBooking?.astrologer_details?.name || astrologerName,
+                bookingDate:
+                  latestBooking?.time_slot_details?.date || date,
                 timeSlot:
+                  latestBooking?.time_slot_details?.time ||
+                  latestBooking?.time_slot_details?.start_time ||
                   selectedSlotLabel ||
-                  bookingData?.time_slot_details?.time ||
-                  bookingData?.time_slot_details?.start_time ||
                   "",
-                durationMinutes: 30,
-                amount: 500,
+                durationMinutes: Number(
+                  latestBooking?.duration_minutes ??
+                    bookingData?.duration_minutes ??
+                    bookingPayload.duration_minutes
+                ),
+                amount: Number(
+                  latestBooking?.amount ??
+                    verifiedBooking?.amount ??
+                    bookingAmount
+                ),
                 language: selectedLang,
                 topic: selectedTopic,
-                paymentId: response?.razorpay_payment_id || "",
+                paymentId:
+                  latestBooking?.payment_id ||
+                  verifiedBooking?.payment_id ||
+                  response?.razorpay_payment_id ||
+                  "",
               }),
             });
           } catch (notifyErr) {
@@ -620,25 +719,33 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#444", marginBottom: "8px" }}>Phone Number</label>
+                <label style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#444", marginBottom: "8px" }}>WhatsApp Phone Number</label>
                 <div style={{ display: "flex" }}>
-                  <span style={{ 
-                    display: "flex", 
-                    alignItems: "center", 
-                    padding: "0 14px", 
-                    backgroundColor: "#f5f5f5", 
-                    border: "1px solid #ccc", 
-                    borderRight: "none",
-                    borderRadius: "8px 0 0 8px",
-                    color: "#555",
-                    fontSize: "15px"
-                  }}>+91</span>
+                  <input
+                    type="tel"
+                    name="countryCode"
+                    value={formData.countryCode}
+                    onChange={handleInputChange}
+                    placeholder="+Code"
+                    aria-label="Country calling code"
+                    style={{
+                      width: "82px",
+                      padding: "14px 10px",
+                      backgroundColor: "#f5f5f5",
+                      border: "1px solid #ccc",
+                      borderRight: "none",
+                      borderRadius: "8px 0 0 8px",
+                      color: "#333",
+                      fontSize: "15px",
+                      textAlign: "center"
+                    }}
+                  />
                   <input 
                     type="tel" 
                     name="phone"
                     value={formData.phone}
                     onChange={handleInputChange}
-                    placeholder="Enter phone number"
+                    placeholder="Enter WhatsApp number"
                     style={{
                       flex: 1,
                       padding: "14px 16px",

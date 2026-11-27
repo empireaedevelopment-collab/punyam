@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  fetchDjangoBookingDetails,
   normalizeWhatsAppDigits,
   sendBookingEmail,
   sendBookingWhatsApp,
@@ -16,7 +17,6 @@ import {
   shiftCalendarDate,
 } from '../../../../lib/booking-reminder-store';
 
-const BACKEND_BASE_URL = 'https://punyam.pythonanywhere.com';
 const CLOSED_STATUSES = new Set([
   'completed',
   'ended',
@@ -45,36 +45,21 @@ async function fetchBookingBackendState(bookingId: string): Promise<{
   hasContactPhoneField: boolean;
   contactPhone: string | null;
 }> {
-  if (!bookingId || bookingId.startsWith('CONSULTATION_')) {
+  const { notFound, hasContactPhoneField, booking } =
+    await fetchDjangoBookingDetails(bookingId);
+  if (notFound) {
+    return { closed: true, hasContactPhoneField: false, contactPhone: null };
+  }
+  if (!booking) {
     return { closed: false, hasContactPhoneField: false, contactPhone: null };
   }
-  try {
-    const res = await fetch(
-      `${BACKEND_BASE_URL}/api/bookings/${encodeURIComponent(bookingId)}/`,
-      {
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-      }
-    );
-    if (res.status === 404) {
-      return { closed: true, hasContactPhoneField: false, contactPhone: null };
-    }
-    if (!res.ok) {
-      return { closed: false, hasContactPhoneField: false, contactPhone: null };
-    }
-    const data = (await res.json()) as Record<string, unknown>;
-    const closed = CLOSED_STATUSES.has(String(data?.status || '').toLowerCase());
-    // Read ONLY Booking.contact_phone (never user_details.phone / CustomUser.phone)
-    const hasContactPhoneField = 'contact_phone' in data;
-    const contactPhone =
-      typeof data?.contact_phone === 'string' && data.contact_phone.trim()
-        ? data.contact_phone.trim()
-        : null;
-    return { closed, hasContactPhoneField, contactPhone };
-  } catch {
-    // Do not falsely cancel a valid booking if the Django server has a transient network hiccup
-    return { closed: false, hasContactPhoneField: false, contactPhone: null };
-  }
+  const closed = CLOSED_STATUSES.has(String(booking.status || '').toLowerCase());
+  // Read ONLY Booking.contact_phone (never user_details.phone / CustomUser.phone)
+  const contactPhone =
+    typeof booking.contact_phone === 'string' && booking.contact_phone.trim()
+      ? booking.contact_phone.trim()
+      : null;
+  return { closed, hasContactPhoneField, contactPhone };
 }
 
 async function runReminderJob(request: NextRequest) {

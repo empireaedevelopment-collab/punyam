@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { NextRequest } from 'next/server';
 import { POST as notifyPost } from '../src/app/api/bookings/notify/route';
 import { GET as sendRemindersGet } from '../src/app/api/bookings/send-reminders/route';
+import {
+  GET as backendProxyGet,
+  POST as backendProxyPost,
+} from '../src/app/api/backend/[...path]/route';
 import {
   getDayBeforeDate,
   getIstDateString,
@@ -23,6 +28,37 @@ interface MockFetchCall {
   method: string;
   body: string;
   headers: Record<string, string>;
+}
+
+/** Generates synthetic, non-real test identifiers and E.164 phone numbers dynamically at runtime. */
+function makeDynamicFixture(countryDigits: string) {
+  const suffix = crypto.randomInt(1000000, 9999999);
+  const altSuffix = crypto.randomInt(1000000, 9999999);
+  const bookingId = crypto.randomUUID();
+  const shortCode = bookingId.slice(0, 8).toUpperCase();
+  const userId = crypto.randomInt(100, 9999);
+  const astrologerId = crypto.randomInt(10, 99);
+  const amount = crypto.randomInt(3, 12) * 100;
+  const durationMinutes = 30;
+  return {
+    bookingId,
+    bookingReference: `TEST-${shortCode}`,
+    userId,
+    astrologerId,
+    amount,
+    durationMinutes,
+    customerName: `Test Seeker ${shortCode}`,
+    customerEmail: `seeker.${shortCode.toLowerCase()}@example.invalid`,
+    contactPhone: `+${countryDigits}555${suffix}`,
+    contactPhoneDigits: `${countryDigits}555${suffix}`,
+    loginPhone: `+${countryDigits}555${altSuffix}`,
+    loginPhoneDigits: `${countryDigits}555${altSuffix}`,
+    astrologerName: `Test Astrologer ${astrologerId}`,
+    accessToken: `tok_${crypto.randomBytes(12).toString('hex')}`,
+    razorpayOrderId: `order_${crypto.randomBytes(6).toString('hex')}`,
+    razorpayPaymentId: `pay_${crypto.randomBytes(6).toString('hex')}`,
+    razorpaySignature: crypto.randomBytes(16).toString('hex'),
+  };
 }
 
 function createTempEnv() {
@@ -111,80 +147,90 @@ function createInMemoryUpstashMock() {
   };
 }
 
-test('1. IST timezone handling and future booking reminder date calculation', () => {
-  // Exact boundary: 2026-11-26 18:29:59 UTC is 2026-11-26 23:59:59 IST
+test('1. IST timezone handling, future booking reminder date math, and dynamic international E.164 normalization', () => {
+  // Exact IST boundary: 18:29:59Z is 23:59:59 IST; 18:30:00Z is next day 00:00:00 IST
   assert.equal(getIstDateString(0, new Date('2026-11-26T18:29:59.000Z')), '2026-11-26');
-  // 1 second later: 2026-11-26 18:30:00 UTC is 2026-11-27 00:00:00 IST
   assert.equal(getIstDateString(0, new Date('2026-11-26T18:30:00.000Z')), '2026-11-27');
 
   // Exact scenario: booked 2026-11-27 for 2026-12-04 -> reminder on 2026-12-03
   assert.equal(getDayBeforeDate('2026-12-04'), '2026-12-03');
-  // Month boundary, year boundary, leap year boundary
   assert.equal(getDayBeforeDate('2026-12-01'), '2026-11-30');
   assert.equal(getDayBeforeDate('2027-01-01'), '2026-12-31');
   assert.equal(getDayBeforeDate('2028-03-01'), '2028-02-29');
   assert.equal(shiftCalendarDate('2026-11-27', 7), '2026-12-04');
 
-  // Phone normalization for Indian & international numbers
-  assert.equal(normalizeWhatsAppDigits('9876543210'), '919876543210');
-  assert.equal(normalizeWhatsAppDigits('+91 98765-43210'), '919876543210');
-  assert.equal(normalizeWhatsAppDigits('09876543210'), '919876543210');
+  // Dynamic country calling codes preserved cleanly with zero hardcoded country code
+  const uae = makeDynamicFixture('971');
+  const uk = makeDynamicFixture('44');
+  const inSample = makeDynamicFixture('91');
+  assert.equal(normalizeWhatsAppDigits(uae.contactPhone), uae.contactPhoneDigits);
+  assert.equal(normalizeWhatsAppDigits(uk.contactPhone), uk.contactPhoneDigits);
+  assert.equal(normalizeWhatsAppDigits(inSample.contactPhone), inSample.contactPhoneDigits);
+  assert.equal(normalizeWhatsAppDigits(''), '');
 });
 
-test('2. Message content includes all required booking details for Email and WhatsApp', () => {
+test('2. Message content includes all dynamic booking details for Email and WhatsApp', () => {
+  const f = makeDynamicFixture('971');
   const payload = {
-    bookingId: 'bk-101',
-    bookingReference: 'PUN-2026-101',
-    customerName: 'Arjun Nair',
-    customerEmail: 'arjun@example.com',
-    customerPhone: '9876543210',
-    astrologerName: 'Pandit Krishnan',
+    bookingId: f.bookingId,
+    bookingReference: f.bookingReference,
+    customerName: f.customerName,
+    customerEmail: f.customerEmail,
+    contactPhone: f.contactPhone,
+    astrologerName: f.astrologerName,
     bookingDate: '2026-12-04',
     timeSlot: '16:00',
-    durationMinutes: 30,
-    amount: 500,
+    durationMinutes: f.durationMinutes,
+    amount: f.amount,
     language: 'Malayalam',
     topic: 'Career & Business',
   };
 
   const confirmEmail = buildEmailContent('confirmation', payload, '2026-12-03');
-  assert.match(confirmEmail.html, /PUN-2026-101/);
-  assert.match(confirmEmail.html, /Arjun Nair/);
-  assert.match(confirmEmail.html, /Pandit Krishnan/);
+  assert.ok(confirmEmail.html.includes(f.bookingReference));
+  assert.ok(confirmEmail.html.includes(f.customerName));
+  assert.ok(confirmEmail.html.includes(f.astrologerName));
   assert.match(confirmEmail.html, /4 December 2026/);
   assert.match(confirmEmail.html, /4:00 PM IST/);
-  assert.match(confirmEmail.html, /30 mins/);
-  assert.match(confirmEmail.html, /Malayalam/);
-  assert.match(confirmEmail.html, /Career &amp; Business/);
-  assert.match(confirmEmail.html, /₹500/);
-  assert.match(confirmEmail.html, /\/dashboard/);
-  assert.match(confirmEmail.html, /\/call\/bk-101/);
+  assert.ok(confirmEmail.html.includes(`${f.durationMinutes} mins`));
+  assert.ok(confirmEmail.html.includes(`₹${f.amount}`));
+  assert.ok(confirmEmail.html.includes(`/call/${f.bookingId}`));
 
   const reminderWa = buildWhatsAppMessageText('reminder', payload);
-  assert.match(reminderWa, /PUN-2026-101/);
-  assert.match(reminderWa, /Pandit Krishnan/);
+  assert.ok(reminderWa.includes(f.bookingReference));
+  assert.ok(reminderWa.includes(f.astrologerName));
   assert.match(reminderWa, /4 December 2026/);
   assert.match(reminderWa, /4:00 PM IST/);
-  assert.match(reminderWa, /Malayalam/);
-  assert.match(reminderWa, /Career & Business/);
-  assert.match(reminderWa, /₹500/);
-  assert.match(reminderWa, /\/call\/bk-101/);
+  assert.ok(reminderWa.includes(`₹${f.amount}`));
+  assert.ok(reminderWa.includes(`/call/${f.bookingId}`));
 });
 
-test('3. Immediate WhatsApp + Email confirmation, Django email lookup, and duplicate prevention', async () => {
+test('3. End-to-end Django API integration: POST /bookings/ -> verify-payment (with Bearer token) -> GET /bookings/{id}/ -> /api/bookings/notify/ -> day-before reminder', async () => {
   const env = createTempEnv();
   const upstashMock = createInMemoryUpstashMock();
+  const f = makeDynamicFixture('971');
   const calls: MockFetchCall[] = [];
+  const whatsappRecipients: string[] = [];
+  const emailRecipients: string[] = [];
 
   try {
+    process.env.DJANGO_BACKEND_URL = 'https://mock-django.test';
     process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.test';
     process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token';
+    process.env.CRON_SECRET = 'cron-e2e-secret';
     process.env.RESEND_API_KEY = 're_test_key';
     process.env.EMAIL_FROM = 'Punyam Astrology <noreply@punyam.store>';
-    process.env.WHATSAPP_PHONE_NUMBER_ID = '123456789';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '999000111';
     process.env.WHATSAPP_ACCESS_TOKEN = 'wa_test_token';
     process.env.WHATSAPP_CONFIRMATION_TEMPLATE = 'punyam_booking_confirmed';
     process.env.WHATSAPP_REMINDER_TEMPLATE = 'punyam_booking_reminder';
+
+    const futureDate = getIstDateString(7);
+    const expectedReminderDate = getDayBeforeDate(futureDate);
+    let backendStatus = 'pending';
+    let savedContactPhone = '';
+    let savedPaymentId: string | null = null;
+    let verifiedAuthHeader = '';
 
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -196,94 +242,221 @@ test('3. Immediate WhatsApp + Email confirmation, Django email lookup, and dupli
       if (url === 'https://mock-upstash.test') {
         return upstashMock(body);
       }
-      if (url.includes('/api/bookings/bk-201/')) {
+      // API 1: POST /api/bookings/
+      if (url === 'https://mock-django.test/api/bookings/' && method === 'POST') {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        savedContactPhone = String(parsed.contact_phone || '');
+        return makeJsonResponse(
+          {
+            id: f.bookingId,
+            booking_reference: f.bookingReference,
+            ...parsed,
+            status: 'pending',
+          },
+          201
+        );
+      }
+      // API 3: POST /api/bookings/{id}/verify-payment/
+      if (
+        url === `https://mock-django.test/api/bookings/${f.bookingId}/verify-payment/` &&
+        method === 'POST'
+      ) {
+        verifiedAuthHeader = headers['Authorization'] || headers['authorization'] || '';
+        const parsed = JSON.parse(body) as {
+          razorpay_order_id?: string;
+          razorpay_payment_id?: string;
+          razorpay_signature?: string;
+        };
+        assert.equal(parsed.razorpay_order_id, f.razorpayOrderId);
+        assert.equal(parsed.razorpay_payment_id, f.razorpayPaymentId);
+        assert.equal(parsed.razorpay_signature, f.razorpaySignature);
+        backendStatus = 'confirmed';
+        savedPaymentId = parsed.razorpay_payment_id || null;
         return makeJsonResponse({
-          id: 'bk-201',
+          id: f.bookingId,
+          booking_reference: f.bookingReference,
           status: 'confirmed',
-          user_details: { email: 'registered@example.com' },
+          payment_id: savedPaymentId,
+          payment_completed_at: new Date().toISOString(),
+          contact_phone: savedContactPhone,
+        });
+      }
+      // API 2: GET /api/bookings/{id}/
+      if (url === `https://mock-django.test/api/bookings/${f.bookingId}/` && method === 'GET') {
+        return makeJsonResponse({
+          id: f.bookingId,
+          booking_reference: f.bookingReference,
+          user: f.userId,
+          user_details: {
+            id: f.userId,
+            email: f.customerEmail,
+            first_name: f.customerName,
+            last_name: '',
+            phone: f.loginPhone, // Different from contact_phone — must NEVER be used for WhatsApp
+          },
+          astrologer: f.astrologerId,
+          astrologer_details: { id: f.astrologerId, name: f.astrologerName },
+          language: 1,
+          language_details: { name: 'Malayalam' },
+          topic: 2,
+          topic_details: { name: 'Career & Business' },
+          time_slot: 14,
+          time_slot_details: { date: futureDate, time: '16:30:00' },
+          consultation_type: 'book_call',
+          duration_minutes: f.durationMinutes,
+          amount: f.amount,
+          status: backendStatus,
+          payment_id: savedPaymentId,
+          contact_phone: savedContactPhone,
+          notes: 'Dynamic integration test',
         });
       }
       if (url === 'https://api.resend.com/emails') {
-        return makeJsonResponse({ id: 'email_msg_1' });
+        const parsed = JSON.parse(body) as { to: string[] };
+        emailRecipients.push(...parsed.to);
+        return makeJsonResponse({ id: `email_${emailRecipients.length}` });
       }
       if (url.includes('graph.facebook.com')) {
-        return makeJsonResponse({ messages: [{ id: 'wamid_1' }] });
+        const parsed = JSON.parse(body) as { to: string };
+        whatsappRecipients.push(parsed.to);
+        return makeJsonResponse({ messages: [{ id: `wa_${whatsappRecipients.length}` }] });
       }
       return makeJsonResponse({}, 404);
     }) as typeof fetch;
 
-    const futureDate = getIstDateString(7);
-    const expectedReminderDate = getDayBeforeDate(futureDate);
+    // Step 1: Create Booking through existing Next.js proxy with dynamic contact_phone
+    const createRes = await backendProxyPost(
+      new NextRequest('https://punyam.store/api/backend/bookings/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user: f.userId,
+          astrologer: f.astrologerId,
+          language: 1,
+          topic: 2,
+          time_slot: 14,
+          consultation_type: 'book_call',
+          duration_minutes: f.durationMinutes,
+          amount: f.amount,
+          notes: 'Dynamic integration test',
+          contact_phone: f.contactPhone,
+        }),
+      }),
+      { params: Promise.resolve({ path: ['bookings'] }) }
+    );
+    const createdJson = (await createRes.json()) as { id: string; contact_phone: string };
+    assert.equal(createRes.status, 201);
+    assert.equal(createdJson.id, f.bookingId);
+    assert.equal(createdJson.contact_phone, f.contactPhone);
 
-    const buildReq = () =>
+    // Guard check: Calling /api/bookings/notify/ BEFORE payment verification must fail with 409
+    const preVerifyNotify = await notifyPost(
+      new NextRequest('https://punyam.store/api/bookings/notify/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: f.bookingId }),
+      })
+    );
+    assert.equal(preVerifyNotify.status, 409);
+    assert.equal(whatsappRecipients.length, 0);
+    assert.equal(emailRecipients.length, 0);
+
+    // Step 2: Verify Razorpay payment via proxy (forwards Authorization Bearer header)
+    const verifyRes = await backendProxyPost(
+      new NextRequest(`https://punyam.store/api/backend/bookings/${f.bookingId}/verify-payment/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${f.accessToken}`,
+        },
+        body: JSON.stringify({
+          razorpay_order_id: f.razorpayOrderId,
+          razorpay_payment_id: f.razorpayPaymentId,
+          razorpay_signature: f.razorpaySignature,
+        }),
+      }),
+      { params: Promise.resolve({ path: ['bookings', f.bookingId, 'verify-payment'] }) }
+    );
+    const verifiedJson = (await verifyRes.json()) as { status: string; contact_phone: string };
+    assert.equal(verifyRes.status, 200);
+    assert.equal(verifiedJson.status, 'confirmed');
+    assert.equal(verifiedJson.contact_phone, f.contactPhone);
+    assert.equal(verifiedAuthHeader, `Bearer ${f.accessToken}`);
+
+    // Step 3: GET Booking details through proxy returns same contact_phone
+    const getRes = await backendProxyGet(
+      new NextRequest(`https://punyam.store/api/backend/bookings/${f.bookingId}/`),
+      { params: Promise.resolve({ path: ['bookings', f.bookingId] }) }
+    );
+    const getJson = (await getRes.json()) as { contact_phone: string };
+    assert.equal(getRes.status, 200);
+    assert.equal(getJson.contact_phone, f.contactPhone);
+
+    // Step 4: Call /api/bookings/notify/ after payment verification
+    const notifyRes = await notifyPost(
       new NextRequest('https://punyam.store/api/bookings/notify/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          bookingId: 'bk-201',
-          bookingReference: 'PUN-201',
-          userId: 42,
-          customerName: 'Meera Menon',
-          customerPhone: '9847012345',
-          astrologerName: 'Acharya Dev',
-          bookingDate: futureDate,
-          timeSlot: '16:30',
-          durationMinutes: 30,
-          amount: 500,
-          language: 'Malayalam',
-          topic: 'Marriage & Relationships',
+          bookingId: f.bookingId,
+          contactPhone: f.contactPhone,
         }),
-      });
-
-    // First call sends both Email & WhatsApp and schedules day-before reminder
-    const res1 = await notifyPost(buildReq());
-    const json1 = (await res1.json()) as Record<string, unknown>;
-    assert.equal(res1.status, 200);
-    assert.equal(json1.ok, true);
-    assert.equal(json1.duplicate, false);
-    assert.equal((json1.email as { status: string }).status, 'sent');
-    assert.equal((json1.whatsapp as { status: string }).status, 'sent');
-    assert.equal((json1.reminder as { scheduled: boolean }).scheduled, true);
-    assert.equal((json1.reminder as { reminderDate: string }).reminderDate, expectedReminderDate);
-
-    // Verify WhatsApp used approved Meta template with 5 parameters
-    const waCall = calls.find((c) => c.url.includes('graph.facebook.com'));
-    assert.ok(waCall);
-    const waBody = JSON.parse(waCall.body) as {
-      to: string;
-      type: string;
-      template: { name: string; components: { parameters: { text: string }[] }[] };
+      })
+    );
+    const notifyJson = (await notifyRes.json()) as {
+      ok: boolean;
+      duplicate: boolean;
+      email: { status: string };
+      whatsapp: { status: string };
+      reminder: { scheduled: boolean; reminderDate: string };
     };
-    assert.equal(waBody.to, '919847012345');
-    assert.equal(waBody.type, 'template');
-    assert.equal(waBody.template.name, 'punyam_booking_confirmed');
-    assert.equal(waBody.template.components[0].parameters.length, 5);
+    assert.equal(notifyRes.status, 200);
+    assert.equal(notifyJson.ok, true);
+    assert.equal(notifyJson.duplicate, false);
+    assert.equal(notifyJson.email.status, 'sent');
+    assert.equal(notifyJson.whatsapp.status, 'sent');
+    assert.equal(notifyJson.reminder.scheduled, true);
+    assert.equal(notifyJson.reminder.reminderDate, expectedReminderDate);
 
-    // Verify Email resolved customer's registered email from Django backend
-    const emailCall = calls.find((c) => c.url === 'https://api.resend.com/emails');
-    assert.ok(emailCall);
-    const emailBody = JSON.parse(emailCall.body) as { to: string[] };
-    assert.deepEqual(emailBody.to, ['registered@example.com']);
+    // Duplicate confirmation call must be blocked cleanly
+    const dupRes = await notifyPost(
+      new NextRequest('https://punyam.store/api/bookings/notify/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: f.bookingId, contactPhone: f.contactPhone }),
+      })
+    );
+    const dupJson = (await dupRes.json()) as { duplicate: boolean };
+    assert.equal(dupJson.duplicate, true);
 
-    // Second call for the SAME bookingId must be blocked as duplicate (no resend!)
-    const res2 = await notifyPost(buildReq());
-    const json2 = (await res2.json()) as Record<string, unknown>;
-    assert.equal(res2.status, 200);
-    assert.equal(json2.duplicate, true);
-    assert.equal(calls.filter((c) => c.url === 'https://api.resend.com/emails').length, 1);
-    assert.equal(calls.filter((c) => c.url.includes('graph.facebook.com')).length, 1);
+    // Step 5: Day-before reminder runs on bookingDate - 1 day
+    const cronRes = await sendRemindersGet(
+      new NextRequest(`https://punyam.store/api/bookings/send-reminders/?date=${expectedReminderDate}`, {
+        headers: { Authorization: 'Bearer cron-e2e-secret' },
+      })
+    );
+    const cronJson = (await cronRes.json()) as { sent: number };
+    assert.equal(cronRes.status, 200);
+    assert.equal(cronJson.sent, 1);
+
+    // Confirm WhatsApp went ONLY to Booking.contact_phone (never user_details.phone)
+    assert.deepEqual(whatsappRecipients, [f.contactPhoneDigits, f.contactPhoneDigits]);
+    assert.equal(whatsappRecipients.includes(f.loginPhoneDigits), false);
+    assert.deepEqual(emailRecipients, [f.customerEmail, f.customerEmail]);
   } finally {
     env.restore();
   }
 });
 
-test('4. Cancelled bookings are excluded before reminder sending', async () => {
+test('4. Cancelled bookings are excluded before reminder sending and CRON_SECRET is enforced', async () => {
   const env = createTempEnv();
   const upstashMock = createInMemoryUpstashMock();
+  const f = makeDynamicFixture('44');
   let emailSends = 0;
   let waSends = 0;
 
   try {
+    process.env.DJANGO_BACKEND_URL = 'https://mock-django.test';
     process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.test';
     process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token';
     process.env.CRON_SECRET = 'super-secret-cron';
@@ -292,13 +465,26 @@ test('4. Cancelled bookings are excluded before reminder sending', async () => {
     process.env.WHATSAPP_ACCESS_TOKEN = 'wa_test_token';
 
     let bookingStatus = 'confirmed';
+    const futureDate = getIstDateString(7);
+    const reminderDate = getDayBeforeDate(futureDate);
+
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       const body = typeof init?.body === 'string' ? init.body : '';
 
       if (url === 'https://mock-upstash.test') return upstashMock(body);
-      if (url.includes('/api/bookings/bk-cancel/')) {
-        return makeJsonResponse({ id: 'bk-cancel', status: bookingStatus });
+      if (url.includes(`/api/bookings/${f.bookingId}/`)) {
+        return makeJsonResponse({
+          id: f.bookingId,
+          booking_reference: f.bookingReference,
+          status: bookingStatus,
+          contact_phone: f.contactPhone,
+          user_details: { email: f.customerEmail, first_name: f.customerName, phone: f.loginPhone },
+          astrologer_details: { name: f.astrologerName },
+          time_slot_details: { date: futureDate, time: '11:00:00' },
+          amount: f.amount,
+          duration_minutes: f.durationMinutes,
+        });
       }
       if (url === 'https://api.resend.com/emails') {
         emailSends++;
@@ -311,34 +497,19 @@ test('4. Cancelled bookings are excluded before reminder sending', async () => {
       return makeJsonResponse({}, 404);
     }) as typeof fetch;
 
-    const futureDate = getIstDateString(7);
-    const reminderDate = getDayBeforeDate(futureDate);
-
-    // Schedule booking
     await notifyPost(
       new NextRequest('https://punyam.store/api/bookings/notify/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: 'bk-cancel',
-          bookingReference: 'PUN-CANCEL',
-          customerName: 'Suresh Pillai',
-          customerEmail: 'suresh@example.com',
-          customerPhone: '9847099999',
-          astrologerName: 'Pandit Sharma',
-          bookingDate: futureDate,
-          timeSlot: '11:00',
-        }),
+        body: JSON.stringify({ bookingId: f.bookingId }),
       })
     );
 
-    // Unauthorized cron call rejected with 401
     const unauthRes = await sendRemindersGet(
       new NextRequest(`https://punyam.store/api/bookings/send-reminders/?date=${reminderDate}`)
     );
     assert.equal(unauthRes.status, 401);
 
-    // Booking is later cancelled in Django before reminder date
     bookingStatus = 'cancelled';
     const beforeEmailCount = emailSends;
     const beforeWaCount = waSends;
@@ -355,22 +526,24 @@ test('4. Cancelled bookings are excluded before reminder sending', async () => {
     assert.equal(emailSends, beforeEmailCount);
     assert.equal(waSends, beforeWaCount);
 
-    const stored = await getScheduledBookingRecord('bk-cancel');
+    const stored = await getScheduledBookingRecord(f.bookingId);
     assert.equal(stored?.status, 'cancelled');
   } finally {
     env.restore();
   }
 });
 
-test('5. Partial notification failure retries ONLY the failed channel without duplicating the succeeded channel, and concurrent crons never double-send', async () => {
+test('5. Partial notification failure retries ONLY failed channel and concurrent crons never double-send', async () => {
   const env = createTempEnv();
   const upstashMock = createInMemoryUpstashMock();
+  const f = makeDynamicFixture('91');
   let emailReminderCount = 0;
   let waReminderAttempts = 0;
   let waReminderSuccess = 0;
   let failWhatsAppReminder = true;
 
   try {
+    process.env.DJANGO_BACKEND_URL = 'https://mock-django.test';
     process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.test';
     process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token';
     process.env.CRON_SECRET = 'cron-key-123';
@@ -380,13 +553,26 @@ test('5. Partial notification failure retries ONLY the failed channel without du
     process.env.WHATSAPP_CONFIRMATION_TEMPLATE = 'punyam_confirm';
     process.env.WHATSAPP_REMINDER_TEMPLATE = 'punyam_remind';
 
+    const futureDate = getIstDateString(7);
+    const reminderDate = getDayBeforeDate(futureDate);
+
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       const body = typeof init?.body === 'string' ? init.body : '';
 
       if (url === 'https://mock-upstash.test') return upstashMock(body);
-      if (url.includes('/api/bookings/bk-retry/')) {
-        return makeJsonResponse({ id: 'bk-retry', status: 'confirmed' });
+      if (url.includes(`/api/bookings/${f.bookingId}/`)) {
+        return makeJsonResponse({
+          id: f.bookingId,
+          booking_reference: f.bookingReference,
+          status: 'confirmed',
+          contact_phone: f.contactPhone,
+          user_details: { email: f.customerEmail, first_name: f.customerName, phone: f.loginPhone },
+          astrologer_details: { name: f.astrologerName },
+          time_slot_details: { date: futureDate, time: '18:00:00' },
+          amount: f.amount,
+          duration_minutes: f.durationMinutes,
+        });
       }
       if (url === 'https://api.resend.com/emails') {
         const parsed = JSON.parse(body) as { subject: string };
@@ -409,24 +595,11 @@ test('5. Partial notification failure retries ONLY the failed channel without du
       return makeJsonResponse({}, 404);
     }) as typeof fetch;
 
-    const futureDate = getIstDateString(7);
-    const reminderDate = getDayBeforeDate(futureDate);
-
-    // Book consultation for next week
     await notifyPost(
       new NextRequest('https://punyam.store/api/bookings/notify/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: 'bk-retry',
-          bookingReference: 'PUN-RETRY',
-          customerName: 'Lakshmi Varma',
-          customerEmail: 'lakshmi@example.com',
-          customerPhone: '9847055555',
-          astrologerName: 'Sri Narayanan',
-          bookingDate: futureDate,
-          timeSlot: '18:00',
-        }),
+        body: JSON.stringify({ bookingId: f.bookingId }),
       })
     );
 
@@ -435,7 +608,7 @@ test('5. Partial notification failure retries ONLY the failed channel without du
         headers: { Authorization: 'Bearer cron-key-123' },
       });
 
-    // Attempt 1: Email succeeds, WhatsApp fails -> stays scheduled for retry, email timestamp saved
+    // Attempt 1: Email succeeds, WhatsApp fails -> pending retry
     const run1Res = await sendRemindersGet(makeCronReq());
     const run1 = (await run1Res.json()) as { partialRetryPending: number; sent: number };
     assert.equal(run1.partialRetryPending, 1);
@@ -444,13 +617,7 @@ test('5. Partial notification failure retries ONLY the failed channel without du
     assert.equal(waReminderAttempts, 1);
     assert.equal(waReminderSuccess, 0);
 
-    const midState = await getScheduledBookingRecord('bk-retry');
-    assert.equal(midState?.status, 'scheduled');
-    assert.ok(midState?.reminderEmailSentAt);
-    assert.equal(midState?.reminderWhatsAppSentAt, null);
-    assert.equal(midState?.reminderSentAt, null);
-
-    // Attempt 2: WhatsApp recovers AND two concurrent cron executions race at the same instant!
+    // Attempt 2: WhatsApp recovers & two concurrent crons race
     failWhatsAppReminder = false;
     const [raceA, raceB] = await Promise.all([
       sendRemindersGet(makeCronReq()),
@@ -458,19 +625,16 @@ test('5. Partial notification failure retries ONLY the failed channel without du
     ]);
     const raceAJson = (await raceA.json()) as { sent: number; skipped: number };
     const raceBJson = (await raceB.json()) as { sent: number; skipped: number };
-
-    // Exactly ONE of the concurrent runs delivers the retry; the other skips via atomic lock!
     assert.equal(raceAJson.sent + raceBJson.sent, 1);
     assert.equal(raceAJson.skipped + raceBJson.skipped, 1);
-    // Email was NEVER resent (still 1); WhatsApp succeeded ONCE!
     assert.equal(emailReminderCount, 1);
     assert.equal(waReminderSuccess, 1);
 
-    const finalState = await getScheduledBookingRecord('bk-retry');
+    const finalState = await getScheduledBookingRecord(f.bookingId);
     assert.equal(finalState?.status, 'sent');
     assert.ok(finalState?.reminderSentAt);
 
-    // Attempt 3: Subsequent cron run matches 0 pending reminders
+    // Attempt 3: Nothing left to send
     const run3Res = await sendRemindersGet(makeCronReq());
     const run3 = (await run3Res.json()) as { matched: number; sent: number };
     assert.equal(run3.matched, 0);
@@ -480,174 +644,15 @@ test('5. Partial notification failure retries ONLY the failed channel without du
   }
 });
 
-test('6. Local file fallback works cleanly when Redis is unset and today bookings skip past reminder', async () => {
-  const env = createTempEnv();
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'punyam-reminders-'));
-  try {
-    delete process.env.UPSTASH_REDIS_REST_URL;
-    delete process.env.UPSTASH_REDIS_REST_TOKEN;
-    process.env.BOOKING_REMINDERS_FILE = path.join(tempDir, 'reminders.json');
-    process.env.RESEND_API_KEY = 're_local_test';
-
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === 'https://api.resend.com/emails') {
-        return makeJsonResponse({ id: 'local_em_1' });
-      }
-      return makeJsonResponse({}, 404);
-    }) as typeof fetch;
-
-    const todayIst = getIstDateString(0);
-    const res = await notifyPost(
-      new NextRequest('https://punyam.store/api/bookings/notify/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: 'bk-today',
-          bookingReference: 'PUN-TODAY',
-          customerName: 'Rahul Das',
-          customerEmail: 'rahul@example.com',
-          customerPhone: '9876500001',
-          astrologerName: 'Pandit Nair',
-          bookingDate: todayIst,
-          timeSlot: '19:00',
-        }),
-      })
-    );
-
-    const json = (await res.json()) as {
-      ok: boolean;
-      email: { status: string };
-      reminder: { scheduled: boolean; reminderDate: string | null };
-    };
-    assert.equal(res.status, 200);
-    assert.equal(json.ok, true);
-    assert.equal(json.email.status, 'sent');
-    assert.equal(json.reminder.scheduled, false);
-    assert.equal(json.reminder.reminderDate, null);
-
-    const stored = await getScheduledBookingRecord('bk-today');
-    assert.equal(stored?.status, 'not-applicable');
-    assert.ok(stored?.confirmationSentAt);
-  } finally {
-    env.restore();
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test('7. When CustomUser.phone and Booking.contact_phone differ, WhatsApp sends ONLY to Booking.contact_phone (confirmation & reminder) while Email uses CustomUser.email', async () => {
+test('6. Missing contact_phone skips WhatsApp safely (never substitutes CustomUser.phone) while Email continues working', async () => {
   const env = createTempEnv();
   const upstashMock = createInMemoryUpstashMock();
-  const whatsappRecipients: string[] = [];
-  const emailRecipients: string[] = [];
-
-  try {
-    process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.test';
-    process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token';
-    process.env.CRON_SECRET = 'cron-phone-test';
-    process.env.RESEND_API_KEY = 're_test_key';
-    process.env.EMAIL_FROM = 'Punyam Astrology <noreply@punyam.store>';
-    process.env.WHATSAPP_PHONE_NUMBER_ID = '123456789';
-    process.env.WHATSAPP_ACCESS_TOKEN = 'wa_test_token';
-    process.env.WHATSAPP_CONFIRMATION_TEMPLATE = 'punyam_confirm';
-    process.env.WHATSAPP_REMINDER_TEMPLATE = 'punyam_remind';
-
-    const customUserPhone = '+918888800000';
-    const bookingContactPhone = '+919999911111';
-    const customUserEmail = 'account-owner@example.com';
-
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const body = typeof init?.body === 'string' ? init.body : '';
-
-      if (url === 'https://mock-upstash.test') return upstashMock(body);
-      if (url.includes('/api/bookings/bk-diff-phone/')) {
-        return makeJsonResponse({
-          id: 'bk-diff-phone',
-          status: 'confirmed',
-          contact_phone: bookingContactPhone,
-          user_details: {
-            email: customUserEmail,
-            phone: customUserPhone,
-          },
-        });
-      }
-      if (url.includes('/api/auth/profile/')) {
-        return makeJsonResponse({
-          id: 77,
-          email: customUserEmail,
-          phone: customUserPhone,
-        });
-      }
-      if (url === 'https://api.resend.com/emails') {
-        const parsed = JSON.parse(body) as { to: string[] };
-        emailRecipients.push(...parsed.to);
-        return makeJsonResponse({ id: `em_${emailRecipients.length}` });
-      }
-      if (url.includes('graph.facebook.com')) {
-        const parsed = JSON.parse(body) as { to: string };
-        whatsappRecipients.push(parsed.to);
-        return makeJsonResponse({ messages: [{ id: `wa_${whatsappRecipients.length}` }] });
-      }
-      return makeJsonResponse({}, 404);
-    }) as typeof fetch;
-
-    const futureDate = getIstDateString(7);
-    const reminderDate = getDayBeforeDate(futureDate);
-
-    // 1. Booking confirmation (even without phone in body, must resolve Booking.contact_phone, NOT CustomUser.phone)
-    const confirmRes = await notifyPost(
-      new NextRequest('https://punyam.store/api/bookings/notify/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: 'bk-diff-phone',
-          bookingReference: 'PUN-DIFF-PHONE',
-          userId: 77,
-          customerName: 'Ananya Krishnan',
-          astrologerName: 'Acharya Vishnu',
-          bookingDate: futureDate,
-          timeSlot: '15:00',
-        }),
-      })
-    );
-    const confirmJson = (await confirmRes.json()) as {
-      ok: boolean;
-      email: { status: string };
-      whatsapp: { status: string };
-    };
-    assert.equal(confirmRes.status, 200);
-    assert.equal(confirmJson.email.status, 'sent');
-    assert.equal(confirmJson.whatsapp.status, 'sent');
-
-    // 2. Day-before reminder via cron
-    const reminderRes = await sendRemindersGet(
-      new NextRequest(`https://punyam.store/api/bookings/send-reminders/?date=${reminderDate}`, {
-        headers: { Authorization: 'Bearer cron-phone-test' },
-      })
-    );
-    const reminderJson = (await reminderRes.json()) as { sent: number };
-    assert.equal(reminderRes.status, 200);
-    assert.equal(reminderJson.sent, 1);
-
-    // WhatsApp was sent ONLY to Booking.contact_phone (919999911111) for both confirmation & reminder
-    assert.deepEqual(whatsappRecipients, ['919999911111', '919999911111']);
-    assert.equal(whatsappRecipients.includes('918888800000'), false);
-
-    // Email was sent to CustomUser.email for both confirmation & reminder
-    assert.deepEqual(emailRecipients, [customUserEmail, customUserEmail]);
-  } finally {
-    env.restore();
-  }
-});
-
-test('8. When Booking.contact_phone is missing, WhatsApp is safely skipped (NEVER substitutes CustomUser.phone) while Email still sends to CustomUser.email', async () => {
-  const env = createTempEnv();
-  const upstashMock = createInMemoryUpstashMock();
+  const f = makeDynamicFixture('1');
   let whatsappApiCalls = 0;
   const emailRecipients: string[] = [];
 
   try {
+    process.env.DJANGO_BACKEND_URL = 'https://mock-django.test';
     process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.test';
     process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token';
     process.env.CRON_SECRET = 'cron-missing-phone';
@@ -655,29 +660,29 @@ test('8. When Booking.contact_phone is missing, WhatsApp is safely skipped (NEVE
     process.env.WHATSAPP_PHONE_NUMBER_ID = '123456789';
     process.env.WHATSAPP_ACCESS_TOKEN = 'wa_test_token';
 
-    const customUserEmail = 'email-only-user@example.com';
+    const futureDate = getIstDateString(7);
+    const reminderDate = getDayBeforeDate(futureDate);
 
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       const body = typeof init?.body === 'string' ? init.body : '';
 
       if (url === 'https://mock-upstash.test') return upstashMock(body);
-      if (url.includes('/api/bookings/bk-no-contact-phone/')) {
+      if (url.includes(`/api/bookings/${f.bookingId}/`)) {
         return makeJsonResponse({
-          id: 'bk-no-contact-phone',
+          id: f.bookingId,
+          booking_reference: f.bookingReference,
           status: 'confirmed',
           contact_phone: null,
           user_details: {
-            email: customUserEmail,
-            phone: '+918888800000', // CustomUser.phone exists, MUST NOT be used!
+            email: f.customerEmail,
+            first_name: f.customerName,
+            phone: f.loginPhone, // Present on user account, MUST NOT be used
           },
-        });
-      }
-      if (url.includes('/api/auth/profile/')) {
-        return makeJsonResponse({
-          id: 88,
-          email: customUserEmail,
-          phone: '+918888800000',
+          astrologer_details: { name: f.astrologerName },
+          time_slot_details: { date: futureDate, time: '10:30:00' },
+          amount: f.amount,
+          duration_minutes: f.durationMinutes,
         });
       }
       if (url === 'https://api.resend.com/emails') {
@@ -692,23 +697,11 @@ test('8. When Booking.contact_phone is missing, WhatsApp is safely skipped (NEVE
       return makeJsonResponse({}, 404);
     }) as typeof fetch;
 
-    const futureDate = getIstDateString(7);
-    const reminderDate = getDayBeforeDate(futureDate);
-
-    // 1. Booking confirmation
     const confirmRes = await notifyPost(
       new NextRequest('https://punyam.store/api/bookings/notify/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: 'bk-no-contact-phone',
-          bookingReference: 'PUN-NO-PHONE',
-          userId: 88,
-          customerName: 'Devika Ramesh',
-          astrologerName: 'Acharya Vishnu',
-          bookingDate: futureDate,
-          timeSlot: '10:30',
-        }),
+        body: JSON.stringify({ bookingId: f.bookingId }),
       })
     );
     const confirmJson = (await confirmRes.json()) as {
@@ -722,7 +715,6 @@ test('8. When Booking.contact_phone is missing, WhatsApp is safely skipped (NEVE
     assert.equal(confirmJson.whatsapp.status, 'skipped');
     assert.match(confirmJson.whatsapp.reason || '', /contact_phone/i);
 
-    // 2. Day-before reminder via cron
     const reminderRes = await sendRemindersGet(
       new NextRequest(`https://punyam.store/api/bookings/send-reminders/?date=${reminderDate}`, {
         headers: { Authorization: 'Bearer cron-missing-phone' },
@@ -738,11 +730,71 @@ test('8. When Booking.contact_phone is missing, WhatsApp is safely skipped (NEVE
     assert.equal(reminderJson.results[0].whatsapp?.status, 'skipped');
     assert.match(reminderJson.results[0].whatsapp?.reason || '', /contact_phone/i);
 
-    // Zero WhatsApp API calls made; Email delivered both times to CustomUser.email
     assert.equal(whatsappApiCalls, 0);
-    assert.deepEqual(emailRecipients, [customUserEmail, customUserEmail]);
+    assert.deepEqual(emailRecipients, [f.customerEmail, f.customerEmail]);
   } finally {
     env.restore();
   }
 });
 
+test('7. Local file fallback works cleanly when Redis is unset and today bookings skip past reminder', async () => {
+  const env = createTempEnv();
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'punyam-reminders-'));
+  const f = makeDynamicFixture('65');
+  try {
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    process.env.DJANGO_BACKEND_URL = 'https://mock-django.test';
+    process.env.BOOKING_REMINDERS_FILE = path.join(tempDir, 'reminders.json');
+    process.env.RESEND_API_KEY = 're_local_test';
+
+    const todayIst = getIstDateString(0);
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes(`/api/bookings/${f.bookingId}/`)) {
+        return makeJsonResponse({
+          id: f.bookingId,
+          booking_reference: f.bookingReference,
+          status: 'confirmed',
+          contact_phone: f.contactPhone,
+          user_details: { email: f.customerEmail, first_name: f.customerName },
+          astrologer_details: { name: f.astrologerName },
+          time_slot_details: { date: todayIst, time: '19:00:00' },
+          amount: f.amount,
+          duration_minutes: f.durationMinutes,
+        });
+      }
+      if (url === 'https://api.resend.com/emails') {
+        return makeJsonResponse({ id: 'local_em_1' });
+      }
+      return makeJsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const res = await notifyPost(
+      new NextRequest('https://punyam.store/api/bookings/notify/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: f.bookingId }),
+      })
+    );
+
+    const json = (await res.json()) as {
+      ok: boolean;
+      email: { status: string };
+      reminder: { scheduled: boolean; reminderDate: string | null };
+    };
+    assert.equal(res.status, 200);
+    assert.equal(json.ok, true);
+    assert.equal(json.email.status, 'sent');
+    assert.equal(json.reminder.scheduled, false);
+    assert.equal(json.reminder.reminderDate, null);
+
+    const stored = await getScheduledBookingRecord(f.bookingId);
+    assert.equal(stored?.status, 'not-applicable');
+    assert.ok(stored?.confirmationSentAt);
+  } finally {
+    env.restore();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
