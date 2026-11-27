@@ -291,7 +291,64 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         },
         theme: { color: "#c19b63" },
         handler: async (response: any) => {
-          // Payment successful
+          // Payment successful: send booking confirmation to customer Email & WhatsApp
+          // and schedule automatic day-before reminder when booking is for a future date.
+          try {
+            const selectedLang =
+              displayLanguages.find((l) => l.id === languageId)?.name || "";
+            const selectedTopicObj = displayTopics.find(
+              (t: any) => String(t.id) === String(formData.topicId)
+            );
+            const selectedTopic =
+              selectedTopicObj?.name ||
+              selectedTopicObj?.title ||
+              selectedTopicObj?.topic ||
+              "";
+            const bookingId = String(
+              bookingData?.id ||
+                bookingData?.booking_id ||
+                `CONSULTATION_${Date.now()}`
+            );
+            const bookingReference = String(
+              bookingData?.booking_reference ||
+                bookingData?.reference ||
+                bookingId
+            );
+            const customerEmail =
+              bookingData?.user_details?.email ||
+              bookingData?.user_email ||
+              (typeof window !== "undefined"
+                ? localStorage.getItem("user_email") || ""
+                : "");
+
+            await fetch("/api/bookings/notify/", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                bookingId,
+                bookingReference,
+                userId,
+                customerName: name,
+                customerPhone: phone,
+                customerEmail,
+                astrologerName,
+                bookingDate: date,
+                timeSlot:
+                  selectedSlotLabel ||
+                  bookingData?.time_slot_details?.time ||
+                  bookingData?.time_slot_details?.start_time ||
+                  "",
+                durationMinutes: 30,
+                amount: 500,
+                language: selectedLang,
+                topic: selectedTopic,
+                paymentId: response?.razorpay_payment_id || "",
+              }),
+            });
+          } catch (notifyErr) {
+            console.error("Failed to send booking notifications:", notifyErr);
+          }
+
           setBookingLoading(false);
           setBookingSuccess(true);
         },

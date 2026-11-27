@@ -1,0 +1,683 @@
+export interface BookingNotificationPayload {
+  bookingId: string;
+  bookingReference: string;
+  userId?: number | null;
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  astrologerName: string;
+  bookingDate: string; // YYYY-MM-DD (IST)
+  timeSlot: string; // e.g. "16:00" or "4:00 PM"
+  durationMinutes?: number;
+  amount?: number;
+  language?: string;
+  topic?: string;
+  paymentId?: string;
+}
+
+export type NotificationKind = 'confirmation' | 'reminder';
+
+export interface ChannelDeliveryResult {
+  status: 'sent' | 'skipped' | 'failed';
+  provider: string;
+  id?: string;
+  reason?: string;
+}
+
+const BACKEND_BASE_URL = 'https://punyam.pythonanywhere.com';
+
+function escHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Normalizes an Indian or international phone number into digits-only E.164 without '+'
+ * (e.g., "9876543210" -> "919876543210", "+91 98765 43210" -> "919876543210").
+ */
+export function normalizeWhatsAppDigits(raw?: string | null): string {
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return `91${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `91${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+export function formatBookingDateReadable(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return dateStr;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0));
+  return new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(dt);
+}
+
+export function formatTimeSlotReadable(slot: string): string {
+  const trimmed = (slot || '').trim();
+  if (!trimmed) return 'Scheduled Time';
+  if (/am|pm/i.test(trimmed)) return trimmed.includes('IST') ? trimmed : `${trimmed} IST`;
+  const m = /^(\d{1,2}):(\d{2})/.exec(trimmed);
+  if (!m) return trimmed;
+  let hh = Number(m[1]);
+  const mm = m[2];
+  const suffix = hh >= 12 ? 'PM' : 'AM';
+  hh = hh % 12 || 12;
+  return `${hh}:${mm} ${suffix} IST`;
+}
+
+/**
+ * Resolves customer email and fallback phone from the Django backend when not already supplied.
+ */
+export async function resolveCustomerContact(
+  userId?: number | null,
+  existingEmail?: string,
+  existingPhone?: string
+): Promise<{ email: string; phone: string }> {
+  let email = (existingEmail || '').trim();
+  let phone = (existingPhone || '').trim();
+
+  if ((email && phone) || !userId || !Number.isInteger(Number(userId))) {
+    return { email, phone };
+  }
+
+  const candidateUrls = [
+    `${BACKEND_BASE_URL}/api/auth/profile/?user_id=${encodeURIComponent(String(userId))}`,
+    `${BACKEND_BASE_URL}/api/users/${encodeURIComponent(String(userId))}/`,
+  ];
+
+  for (const url of candidateUrls) {
+    if (email && phone) break;
+    try {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as Record<string, unknown>;
+      const nestedUser =
+        data && typeof data.user === 'object' && data.user !== null
+          ? (data.user as Record<string, unknown>)
+          : null;
+
+      if (!email) {
+        const foundEmail = data.email || nestedUser?.email;
+        if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
+          email = foundEmail.trim();
+        }
+      }
+      if (!phone) {
+        const foundPhone = data.phone || data.phone_number || nestedUser?.phone;
+        if (typeof foundPhone === 'string' && foundPhone.trim()) {
+          phone = foundPhone.trim();
+        }
+      }
+    } catch {
+      // Try next fallback endpoint
+    }
+  }
+
+  return { email, phone };
+}
+
+function getSiteUrl(): string {
+  return (process.env.NEXT_PUBLIC_SITE_URL || 'https://punyam.store').trim().replace(/\/+$/, '');
+}
+
+function buildEmailContent(
+  kind: NotificationKind,
+  payload: BookingNotificationPayload,
+  reminderDate?: string | null
+): { subject: string; html: string; text: string } {
+  const readableDate = formatBookingDateReadable(payload.bookingDate);
+  const readableTime = formatTimeSlotReadable(payload.timeSlot);
+  const duration = payload.durationMinutes || 30;
+  const amount = payload.amount ?? 500;
+  const dashboardUrl = `${getSiteUrl()}/dashboard`;
+  const callUrl = `${getSiteUrl()}/call/${encodeURIComponent(payload.bookingId)}`;
+
+  const isReminder = kind === 'reminder';
+  const subject = isReminder
+    ? `Reminder: Your Punyam Consultation is Tomorrow (${readableDate})`
+    : `Booking Confirmed — Punyam Astrology Consultation (${payload.bookingReference})`;
+
+  const heading = isReminder
+    ? 'Consultation Reminder — Tomorrow!'
+    : 'Your Consultation is Confirmed';
+
+  const intro = isReminder
+    ? `Namaste ${payload.customerName}, this is a friendly reminder that your Vedic Astrology consultation with ${payload.astrologerName} is scheduled for tomorrow.`
+    : `Namaste ${payload.customerName}, thank you for booking with Punyam. Your Vedic Astrology consultation with ${payload.astrologerName} has been confirmed.`;
+
+  const reminderNoteHtml =
+    !isReminder && reminderDate
+      ? `<p style="margin:14px 0 0;padding:10px 14px;background:#faf6f0;border:1px solid #e5d8be;border-radius:6px;font-size:13px;color:#6b5e4c;">
+           We will also send you an automatic reminder on <strong>${escHtml(formatBookingDateReadable(reminderDate))}</strong> (one day before your consultation).
+         </p>`
+      : '';
+
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /></head>
+<body style="margin:0;padding:24px;background:#faf6f0;font-family:Arial,Helvetica,sans-serif;color:#2c241b;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e5d8be;border-radius:12px;overflow:hidden;">
+    <div style="background:#b5843c;padding:22px 28px;color:#ffffff;">
+      <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:0.9;">PUNYAM SACRED VEDIC ASTROLOGY</div>
+      <h1 style="margin:6px 0 0;font-size:22px;font-weight:700;color:#ffffff;">${escHtml(heading)}</h1>
+    </div>
+
+    <div style="padding:26px 28px;">
+      <p style="margin:0 0 18px;font-size:14.5px;line-height:1.65;color:#4a4238;">${escHtml(intro)}</p>
+
+      <table style="width:100%;border-collapse:collapse;border:1px solid #e6dac2;border-radius:8px;overflow:hidden;font-size:14px;">
+        <tr style="background:#faf6f0;">
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;width:42%;">Booking Reference</td>
+          <td style="padding:10px 14px;font-weight:700;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.bookingReference)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Astrologer</td>
+          <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.astrologerName)}</td>
+        </tr>
+        <tr style="background:#faf6f0;">
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Date</td>
+          <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(readableDate)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Time Slot</td>
+          <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(readableTime)}</td>
+        </tr>
+        <tr style="background:#faf6f0;">
+          <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Duration</td>
+          <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${duration} mins</td>
+        </tr>
+        ${
+          payload.language
+            ? `<tr>
+                <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Language</td>
+                <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.language)}</td>
+              </tr>`
+            : ''
+        }
+        ${
+          payload.topic
+            ? `<tr style="background:#faf6f0;">
+                <td style="padding:10px 14px;color:#7c6d58;border-bottom:1px solid #eee5d5;">Topic</td>
+                <td style="padding:10px 14px;font-weight:600;color:#2c241b;border-bottom:1px solid #eee5d5;">${escHtml(payload.topic)}</td>
+              </tr>`
+            : ''
+        }
+        <tr>
+          <td style="padding:10px 14px;color:#7c6d58;">Amount Paid</td>
+          <td style="padding:10px 14px;font-weight:700;color:#1f7a44;">₹${amount}</td>
+        </tr>
+      </table>
+
+      ${reminderNoteHtml}
+
+      <div style="margin:22px 0 8px;text-align:center;">
+        <a href="${escHtml(dashboardUrl)}" style="display:inline-block;padding:12px 26px;background:#b5843c;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;">
+          Open Punyam Dashboard
+        </a>
+      </div>
+
+      <p style="margin:14px 0 0;font-size:12.5px;line-height:1.6;color:#6b5e4c;text-align:center;">
+        You can join your video consultation from your dashboard (or <a href="${escHtml(callUrl)}" style="color:#9c6c26;">direct room link</a>) starting 5 minutes before the scheduled time.
+      </p>
+    </div>
+
+    <div style="padding:14px 28px;background:#faf6f0;border-top:1px solid #e6dac2;font-size:11.5px;color:#8a785f;text-align:center;">
+      Punyam Store &bull; www.punyam.store &bull; support@punyam.store
+    </div>
+  </div>
+</body>
+</html>`.trim();
+
+  const textLines = [
+    `${heading}`,
+    '',
+    intro,
+    '',
+    `Booking Reference: ${payload.bookingReference}`,
+    `Astrologer: ${payload.astrologerName}`,
+    `Date: ${readableDate}`,
+    `Time: ${readableTime}`,
+    `Duration: ${duration} mins`,
+    payload.language ? `Language: ${payload.language}` : '',
+    payload.topic ? `Topic: ${payload.topic}` : '',
+    `Amount Paid: ₹${amount}`,
+    !isReminder && reminderDate
+      ? `\nReminder Scheduled: You will also receive a reminder on ${formatBookingDateReadable(reminderDate)}.`
+      : '',
+    '',
+    `Join from your dashboard (5 mins before start): ${dashboardUrl}`,
+    `Direct Room Link: ${callUrl}`,
+  ].filter(Boolean);
+
+  return { subject, html, text: textLines.join('\n') };
+}
+
+function buildWhatsAppMessageText(
+  kind: NotificationKind,
+  payload: BookingNotificationPayload,
+  reminderDate?: string | null
+): string {
+  const readableDate = formatBookingDateReadable(payload.bookingDate);
+  const readableTime = formatTimeSlotReadable(payload.timeSlot);
+  const duration = payload.durationMinutes || 30;
+  const amount = payload.amount ?? 500;
+  const dashboardUrl = `${getSiteUrl()}/dashboard`;
+
+  if (kind === 'reminder') {
+    return [
+      `🙏 *Namaste ${payload.customerName}!*`,
+      ``,
+      `⏰ *Reminder: Your Punyam Consultation is Tomorrow*`,
+      `• *Booking Ref:* ${payload.bookingReference}`,
+      `• *Astrologer:* ${payload.astrologerName}`,
+      `• *Date:* ${readableDate}`,
+      `• *Time:* ${readableTime}`,
+      `• *Duration:* ${duration} mins`,
+      ``,
+      `Please join from your dashboard 5 minutes before the scheduled time:`,
+      dashboardUrl,
+    ].join('\n');
+  }
+
+  return [
+    `🙏 *Namaste ${payload.customerName}!*`,
+    ``,
+    `✅ *Your Punyam Consultation Booking is Confirmed*`,
+    `• *Booking Ref:* ${payload.bookingReference}`,
+    `• *Astrologer:* ${payload.astrologerName}`,
+    `• *Date:* ${readableDate}`,
+    `• *Time:* ${readableTime}`,
+    `• *Duration:* ${duration} mins`,
+    payload.language ? `• *Language:* ${payload.language}` : '',
+    payload.topic ? `• *Topic:* ${payload.topic}` : '',
+    `• *Amount Paid:* ₹${amount}`,
+    reminderDate
+      ? `\n🔔 You will also receive a reminder on ${formatBookingDateReadable(reminderDate)} (1 day before).`
+      : '',
+    ``,
+    `Join from your dashboard 5 minutes before the call:`,
+    dashboardUrl,
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+/**
+ * Sends booking confirmation or day-before reminder email via the first configured provider:
+ * 1. Resend (RESEND_API_KEY)
+ * 2. Brevo (BREVO_API_KEY)
+ * 3. Custom Email Webhook (EMAIL_WEBHOOK_URL)
+ */
+export async function sendBookingEmail(
+  kind: NotificationKind,
+  payload: BookingNotificationPayload,
+  reminderDate?: string | null
+): Promise<ChannelDeliveryResult> {
+  const toEmail = (payload.customerEmail || '').trim();
+  if (!toEmail || !toEmail.includes('@')) {
+    return {
+      status: 'skipped',
+      provider: 'none',
+      reason: 'Customer email address is missing',
+    };
+  }
+
+  const { subject, html, text } = buildEmailContent(kind, payload, reminderDate);
+  const fromAddress = (process.env.EMAIL_FROM || 'Punyam Astrology <onboarding@resend.dev>').trim();
+
+  // 1. Resend REST API
+  const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+  if (resendApiKey) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [toEmail],
+          subject,
+          html,
+          text,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          provider: 'resend',
+          reason: json.message || `Resend HTTP ${res.status}`,
+        };
+      }
+      return { status: 'sent', provider: 'resend', id: json.id };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'resend',
+        reason: err instanceof Error ? err.message : 'Resend request failed',
+      };
+    }
+  }
+
+  // 2. Brevo REST API
+  const brevoApiKey = (process.env.BREVO_API_KEY || '').trim();
+  if (brevoApiKey) {
+    try {
+      const senderMatch = /^(.*)<(.+)>$/.exec(fromAddress);
+      const senderName = senderMatch ? senderMatch[1].trim() || 'Punyam Astrology' : 'Punyam Astrology';
+      const senderEmail = senderMatch ? senderMatch[2].trim() : fromAddress;
+
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoApiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: senderName, email: senderEmail },
+          to: [{ email: toEmail, name: payload.customerName }],
+          subject,
+          htmlContent: html,
+          textContent: text,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { messageId?: string; message?: string };
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          provider: 'brevo',
+          reason: json.message || `Brevo HTTP ${res.status}`,
+        };
+      }
+      return { status: 'sent', provider: 'brevo', id: json.messageId };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'brevo',
+        reason: err instanceof Error ? err.message : 'Brevo request failed',
+      };
+    }
+  }
+
+  // 3. Custom Email Webhook (Hostinger PHP / n8n / Make)
+  const emailWebhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+  if (emailWebhookUrl) {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const secret = (process.env.EMAIL_WEBHOOK_SECRET || '').trim();
+      if (secret) headers['Authorization'] = `Bearer ${secret}`;
+
+      const res = await fetch(emailWebhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          type: kind,
+          to: toEmail,
+          customerName: payload.customerName,
+          subject,
+          html,
+          text,
+          booking: payload,
+        }),
+      });
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          provider: 'webhook',
+          reason: `Email webhook HTTP ${res.status}`,
+        };
+      }
+      return { status: 'sent', provider: 'webhook' };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'webhook',
+        reason: err instanceof Error ? err.message : 'Email webhook request failed',
+      };
+    }
+  }
+
+  return {
+    status: 'skipped',
+    provider: 'none',
+    reason: 'No email provider configured (set RESEND_API_KEY, BREVO_API_KEY, or EMAIL_WEBHOOK_URL)',
+  };
+}
+
+/**
+ * Sends booking confirmation or day-before reminder WhatsApp message via the first configured provider:
+ * 1. Meta WhatsApp Cloud API (WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN)
+ * 2. Twilio WhatsApp API (TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_WHATSAPP_FROM)
+ * 3. Custom WhatsApp Webhook / BSP (WHATSAPP_WEBHOOK_URL — works with WATI, Interakt, AiSensy, n8n)
+ */
+export async function sendBookingWhatsApp(
+  kind: NotificationKind,
+  payload: BookingNotificationPayload,
+  reminderDate?: string | null
+): Promise<ChannelDeliveryResult> {
+  const digits = normalizeWhatsAppDigits(payload.customerPhone);
+  if (!digits) {
+    return {
+      status: 'skipped',
+      provider: 'none',
+      reason: 'Customer WhatsApp phone number is missing',
+    };
+  }
+
+  const messageText = buildWhatsAppMessageText(kind, payload, reminderDate);
+  const readableDate = formatBookingDateReadable(payload.bookingDate);
+  const readableTime = formatTimeSlotReadable(payload.timeSlot);
+
+  // 1. Meta Official WhatsApp Cloud API
+  const waPhoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const waAccessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+  if (waPhoneNumberId && waAccessToken) {
+    try {
+      const apiVersion = (process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
+      const templateName =
+        kind === 'reminder'
+          ? (process.env.WHATSAPP_REMINDER_TEMPLATE || '').trim()
+          : (process.env.WHATSAPP_CONFIRMATION_TEMPLATE || '').trim();
+      const templateLang = (process.env.WHATSAPP_TEMPLATE_LANG || 'en').trim();
+
+      const bodyPayload = templateName
+        ? {
+            messaging_product: 'whatsapp',
+            to: digits,
+            type: 'template',
+            template: {
+              name: templateName,
+              language: { code: templateLang },
+              components: [
+                {
+                  type: 'body',
+                  parameters: [
+                    { type: 'text', text: payload.customerName },
+                    { type: 'text', text: payload.astrologerName },
+                    { type: 'text', text: readableDate },
+                    { type: 'text', text: readableTime },
+                    { type: 'text', text: payload.bookingReference },
+                  ],
+                },
+              ],
+            },
+          }
+        : {
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: digits,
+            type: 'text',
+            text: { preview_url: false, body: messageText },
+          };
+
+      const res = await fetch(
+        `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(waPhoneNumberId)}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${waAccessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+        }
+      );
+
+      const json = (await res.json().catch(() => ({}))) as {
+        messages?: { id?: string }[];
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          provider: 'meta-whatsapp-cloud',
+          reason: json.error?.message || `Meta Cloud API HTTP ${res.status}`,
+        };
+      }
+      return {
+        status: 'sent',
+        provider: 'meta-whatsapp-cloud',
+        id: json.messages?.[0]?.id,
+      };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'meta-whatsapp-cloud',
+        reason: err instanceof Error ? err.message : 'Meta WhatsApp request failed',
+      };
+    }
+  }
+
+  // 2. Twilio WhatsApp API
+  const twilioSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const twilioToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const twilioFrom = (process.env.TWILIO_WHATSAPP_FROM || '').trim();
+  if (twilioSid && twilioToken && twilioFrom) {
+    try {
+      const fromFormatted = twilioFrom.startsWith('whatsapp:') ? twilioFrom : `whatsapp:${twilioFrom}`;
+      const contentSid =
+        kind === 'reminder'
+          ? (process.env.TWILIO_REMINDER_CONTENT_SID || '').trim()
+          : (process.env.TWILIO_CONFIRMATION_CONTENT_SID || '').trim();
+
+      const params = new URLSearchParams({
+        From: fromFormatted,
+        To: `whatsapp:+${digits}`,
+      });
+
+      if (contentSid) {
+        params.set('ContentSid', contentSid);
+        params.set(
+          'ContentVariables',
+          JSON.stringify({
+            '1': payload.customerName,
+            '2': payload.astrologerName,
+            '3': readableDate,
+            '4': readableTime,
+            '5': payload.bookingReference,
+          })
+        );
+      } else {
+        params.set('Body', messageText);
+      }
+
+      const authHeader = Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
+      const res = await fetch(
+        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${authHeader}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: params.toString(),
+        }
+      );
+
+      const json = (await res.json().catch(() => ({}))) as { sid?: string; message?: string };
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          provider: 'twilio-whatsapp',
+          reason: json.message || `Twilio HTTP ${res.status}`,
+        };
+      }
+      return { status: 'sent', provider: 'twilio-whatsapp', id: json.sid };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'twilio-whatsapp',
+        reason: err instanceof Error ? err.message : 'Twilio WhatsApp request failed',
+      };
+    }
+  }
+
+  // 3. Generic WhatsApp Webhook / Indian BSP (WATI, Interakt, AiSensy, n8n, Make)
+  const waWebhookUrl = (process.env.WHATSAPP_WEBHOOK_URL || '').trim();
+  if (waWebhookUrl) {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const secret = (process.env.WHATSAPP_WEBHOOK_SECRET || '').trim();
+      if (secret) headers['Authorization'] = `Bearer ${secret}`;
+
+      const res = await fetch(waWebhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          type: kind,
+          phone: `+${digits}`,
+          phoneDigits: digits,
+          customerName: payload.customerName,
+          bookingReference: payload.bookingReference,
+          astrologerName: payload.astrologerName,
+          bookingDate: payload.bookingDate,
+          readableDate,
+          timeSlot: readableTime,
+          durationMinutes: payload.durationMinutes || 30,
+          amount: payload.amount ?? 500,
+          message: messageText,
+        }),
+      });
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          provider: 'webhook',
+          reason: `WhatsApp webhook HTTP ${res.status}`,
+        };
+      }
+      return { status: 'sent', provider: 'webhook' };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'webhook',
+        reason: err instanceof Error ? err.message : 'WhatsApp webhook request failed',
+      };
+    }
+  }
+
+  return {
+    status: 'skipped',
+    provider: 'none',
+    reason:
+      'No WhatsApp provider configured (set WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN, Twilio, or WHATSAPP_WEBHOOK_URL)',
+  };
+}
+
