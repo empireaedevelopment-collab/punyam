@@ -76,13 +76,16 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Resolve customer email & registered phone from existing Django backend if not supplied
+    // Resolve CustomUser.email and authoritative Booking.contact_phone (never CustomUser.phone)
     const resolvedContact = await resolveCustomerContact({
       bookingId,
       userId,
       existingEmail: body.customerEmail || existing?.customerEmail,
-      existingPhone: body.customerPhone || existing?.customerPhone,
+      existingContactPhone:
+        body.contactPhone || body.customerPhone || existing?.customerPhone,
     });
+
+    const normalizedContactPhone = normalizeWhatsAppDigits(resolvedContact.contactPhone);
 
     const payload: BookingNotificationPayload = {
       bookingId,
@@ -90,7 +93,8 @@ export async function POST(request: NextRequest) {
       userId,
       customerName,
       customerEmail: resolvedContact.email,
-      customerPhone: normalizeWhatsAppDigits(resolvedContact.phone),
+      contactPhone: normalizedContactPhone,
+      customerPhone: normalizedContactPhone,
       astrologerName,
       bookingDate,
       timeSlot: String(body.timeSlot || existing?.timeSlot || '').trim(),

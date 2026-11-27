@@ -189,7 +189,8 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       const noteParts = [`Booking by ${name}`];
       if (formData.notes.trim()) noteParts.push(formData.notes.trim());
 
-      // Step 1: Create booking in backend
+      // Step 1: Create booking in backend (persist customer's entered phone in Booking.contact_phone)
+      const contactPhone = `+91${phone}`;
       const bookingPayload: Record<string, unknown> = {
         user: userId,
         astrologer: astrologerId,
@@ -199,6 +200,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         time_slot: slotId,
         duration_minutes: 30,
         amount: 500.00,
+        contact_phone: contactPhone,
         notes: noteParts.join(" | ")
       };
 
@@ -319,6 +321,12 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               bookingData?.user_email ||
               "";
 
+            const resolvedContactPhone =
+              typeof bookingData?.contact_phone === "string" &&
+              bookingData.contact_phone.trim()
+                ? bookingData.contact_phone.trim()
+                : contactPhone;
+
             await fetch("/api/bookings/notify/", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -327,7 +335,8 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                 bookingReference,
                 userId,
                 customerName: name,
-                customerPhone: phone,
+                contactPhone: resolvedContactPhone,
+                customerPhone: resolvedContactPhone,
                 customerEmail,
                 astrologerName,
                 bookingDate: date,

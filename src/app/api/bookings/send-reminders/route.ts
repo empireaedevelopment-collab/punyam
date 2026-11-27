@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  normalizeWhatsAppDigits,
   sendBookingEmail,
   sendBookingWhatsApp,
   type ChannelDeliveryResult,
@@ -39,8 +40,14 @@ function isAuthorized(request: NextRequest): boolean {
   return querySecret === cronSecret;
 }
 
-async function isBookingClosedInBackend(bookingId: string): Promise<boolean> {
-  if (!bookingId || bookingId.startsWith('CONSULTATION_')) return false;
+async function fetchBookingBackendState(bookingId: string): Promise<{
+  closed: boolean;
+  hasContactPhoneField: boolean;
+  contactPhone: string | null;
+}> {
+  if (!bookingId || bookingId.startsWith('CONSULTATION_')) {
+    return { closed: false, hasContactPhoneField: false, contactPhone: null };
+  }
   try {
     const res = await fetch(
       `${BACKEND_BASE_URL}/api/bookings/${encodeURIComponent(bookingId)}/`,
@@ -49,13 +56,24 @@ async function isBookingClosedInBackend(bookingId: string): Promise<boolean> {
         cache: 'no-store',
       }
     );
-    if (res.status === 404) return true;
-    if (!res.ok) return false;
-    const data = (await res.json()) as { status?: string };
-    return CLOSED_STATUSES.has(String(data?.status || '').toLowerCase());
+    if (res.status === 404) {
+      return { closed: true, hasContactPhoneField: false, contactPhone: null };
+    }
+    if (!res.ok) {
+      return { closed: false, hasContactPhoneField: false, contactPhone: null };
+    }
+    const data = (await res.json()) as Record<string, unknown>;
+    const closed = CLOSED_STATUSES.has(String(data?.status || '').toLowerCase());
+    // Read ONLY Booking.contact_phone (never user_details.phone / CustomUser.phone)
+    const hasContactPhoneField = 'contact_phone' in data;
+    const contactPhone =
+      typeof data?.contact_phone === 'string' && data.contact_phone.trim()
+        ? data.contact_phone.trim()
+        : null;
+    return { closed, hasContactPhoneField, contactPhone };
   } catch {
     // Do not falsely cancel a valid booking if the Django server has a transient network hiccup
-    return false;
+    return { closed: false, hasContactPhoneField: false, contactPhone: null };
   }
 }
 
@@ -91,7 +109,7 @@ async function runReminderJob(request: NextRequest) {
 
   for (const candidate of candidates) {
     if (dryRun) {
-      const closed = await isBookingClosedInBackend(candidate.bookingId);
+      const { closed } = await fetchBookingBackendState(candidate.bookingId);
       results.push({
         bookingId: candidate.bookingId,
         bookingReference: candidate.bookingReference,
@@ -129,9 +147,9 @@ async function runReminderJob(request: NextRequest) {
         continue;
       }
 
-      // Verify live booking status in Django backend before sending
-      const closed = await isBookingClosedInBackend(item.bookingId);
-      if (closed) {
+      // Verify live booking status and authoritative Booking.contact_phone from Django backend
+      const backendState = await fetchBookingBackendState(item.bookingId);
+      if (backendState.closed) {
         await saveScheduledBookingRecord({
           ...item,
           status: 'cancelled',
@@ -147,6 +165,17 @@ async function runReminderJob(request: NextRequest) {
         continue;
       }
 
+      const effectiveContactPhone = normalizeWhatsAppDigits(
+        backendState.hasContactPhoneField
+          ? backendState.contactPhone
+          : item.customerPhone
+      );
+      const reminderPayload = {
+        ...item,
+        contactPhone: effectiveContactPhone,
+        customerPhone: effectiveContactPhone,
+      };
+
       // Send only channels not already delivered on an earlier partial attempt (prevents duplicate sends on retry)
       const emailPromise: Promise<ChannelDeliveryResult> = item.reminderEmailSentAt
         ? Promise.resolve({
@@ -154,7 +183,7 @@ async function runReminderJob(request: NextRequest) {
             provider: 'already-sent',
             reason: `Reminder email already sent at ${item.reminderEmailSentAt}`,
           })
-        : sendBookingEmail('reminder', item);
+        : sendBookingEmail('reminder', reminderPayload);
 
       const whatsappPromise: Promise<ChannelDeliveryResult> = item.reminderWhatsAppSentAt
         ? Promise.resolve({
@@ -162,7 +191,7 @@ async function runReminderJob(request: NextRequest) {
             provider: 'already-sent',
             reason: `Reminder WhatsApp already sent at ${item.reminderWhatsAppSentAt}`,
           })
-        : sendBookingWhatsApp('reminder', item);
+        : sendBookingWhatsApp('reminder', reminderPayload);
 
       const [emailResult, whatsappResult] = await Promise.all([emailPromise, whatsappPromise]);
 

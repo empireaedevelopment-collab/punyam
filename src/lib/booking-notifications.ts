@@ -4,6 +4,7 @@ export interface BookingNotificationPayload {
   userId?: number | null;
   customerName: string;
   customerEmail?: string;
+  contactPhone?: string;
   customerPhone?: string;
   astrologerName: string;
   bookingDate: string; // YYYY-MM-DD (Asia/Kolkata)
@@ -79,79 +80,91 @@ export function formatTimeSlotReadable(slot: string): string {
 }
 
 /**
- * Resolves the customer's registered email and WhatsApp phone using existing Django backend APIs
- * without touching authentication or database models:
- * 1. Booking record's `user_details` (`GET /api/bookings/{bookingId}/`)
- * 2. User profile endpoint (`GET /api/auth/profile/?user_id={userId}`)
- * 3. User detail endpoint (`GET /api/users/{userId}/`)
+ * Resolves customer contact details strictly from their authoritative sources:
+ * - WhatsApp phone: ONLY `Booking.contact_phone` (from `GET /api/bookings/{bookingId}/`
+ *   or the booking-entered `contactPhone`). NEVER substitutes `CustomUser.phone`.
+ * - Email: `CustomUser.email` (from `existingEmail`, `Booking.user_details.email`,
+ *   `/api/auth/profile/?user_id={userId}`, or `/api/users/{userId}/`).
  */
 export async function resolveCustomerContact(options: {
   bookingId?: string;
   userId?: number | null;
   existingEmail?: string;
-  existingPhone?: string;
-}): Promise<{ email: string; phone: string }> {
+  existingContactPhone?: string;
+}): Promise<{ email: string; contactPhone: string }> {
   let email = (options.existingEmail || '').trim();
-  let phone = (options.existingPhone || '').trim();
+  let contactPhone = (options.existingContactPhone || '').trim();
 
-  if (email && phone) {
-    return { email, phone };
-  }
-
-  const candidateUrls: string[] = [];
+  // 1. Query Booking record first for authoritative `Booking.contact_phone` and `user_details.email`
   if (options.bookingId && !options.bookingId.startsWith('CONSULTATION_')) {
-    candidateUrls.push(
-      `${BACKEND_BASE_URL}/api/bookings/${encodeURIComponent(options.bookingId)}/`
-    );
-  }
-  if (options.userId && Number.isInteger(Number(options.userId))) {
-    candidateUrls.push(
-      `${BACKEND_BASE_URL}/api/auth/profile/?user_id=${encodeURIComponent(String(options.userId))}`,
-      `${BACKEND_BASE_URL}/api/users/${encodeURIComponent(String(options.userId))}/`
-    );
-  }
-
-  for (const url of candidateUrls) {
-    if (email && phone) break;
     try {
-      const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-      });
-      if (!res.ok) continue;
-      const data = (await res.json()) as Record<string, unknown>;
-      const nestedUser =
-        data && typeof data.user === 'object' && data.user !== null
-          ? (data.user as Record<string, unknown>)
-          : null;
-      const userDetails =
-        data && typeof data.user_details === 'object' && data.user_details !== null
-          ? (data.user_details as Record<string, unknown>)
-          : null;
-
-      if (!email) {
-        const foundEmail = data.email || userDetails?.email || nestedUser?.email;
-        if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
-          email = foundEmail.trim();
+      const res = await fetch(
+        `${BACKEND_BASE_URL}/api/bookings/${encodeURIComponent(options.bookingId)}/`,
+        {
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
         }
-      }
-      if (!phone) {
-        const foundPhone =
-          data.phone ||
-          data.phone_number ||
-          userDetails?.phone ||
-          userDetails?.phone_number ||
-          nestedUser?.phone;
-        if (typeof foundPhone === 'string' && foundPhone.trim()) {
-          phone = foundPhone.trim();
+      );
+      if (res.ok) {
+        const data = (await res.json()) as Record<string, unknown>;
+        const userDetails =
+          data && typeof data.user_details === 'object' && data.user_details !== null
+            ? (data.user_details as Record<string, unknown>)
+            : null;
+        const nestedUser =
+          data && typeof data.user === 'object' && data.user !== null
+            ? (data.user as Record<string, unknown>)
+            : null;
+
+        // Authoritative WhatsApp source: ONLY Booking.contact_phone (never user_details.phone / user.phone)
+        if ('contact_phone' in data) {
+          contactPhone =
+            typeof data.contact_phone === 'string' ? data.contact_phone.trim() : '';
+        }
+
+        if (!email) {
+          const foundEmail = userDetails?.email || nestedUser?.email || data.email;
+          if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
+            email = foundEmail.trim();
+          }
         }
       }
     } catch {
-      // Try next fallback endpoint
+      // Fall back to supplied booking-entered contactPhone and user profile email lookup
     }
   }
 
-  return { email, phone };
+  // 2. If email is still missing, resolve CustomUser.email only (NEVER read CustomUser.phone)
+  if (!email && options.userId && Number.isInteger(Number(options.userId))) {
+    const userUrls = [
+      `${BACKEND_BASE_URL}/api/auth/profile/?user_id=${encodeURIComponent(String(options.userId))}`,
+      `${BACKEND_BASE_URL}/api/users/${encodeURIComponent(String(options.userId))}/`,
+    ];
+
+    for (const url of userUrls) {
+      if (email) break;
+      try {
+        const res = await fetch(url, {
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+        });
+        if (!res.ok) continue;
+        const data = (await res.json()) as Record<string, unknown>;
+        const nestedUser =
+          data && typeof data.user === 'object' && data.user !== null
+            ? (data.user as Record<string, unknown>)
+            : null;
+        const foundEmail = data.email || nestedUser?.email;
+        if (typeof foundEmail === 'string' && foundEmail.includes('@')) {
+          email = foundEmail.trim();
+        }
+      } catch {
+        // Try next user endpoint
+      }
+    }
+  }
+
+  return { email, contactPhone };
 }
 
 function getSiteUrl(): string {
@@ -503,12 +516,12 @@ export async function sendBookingWhatsApp(
   payload: BookingNotificationPayload,
   reminderDate?: string | null
 ): Promise<ChannelDeliveryResult> {
-  const digits = normalizeWhatsAppDigits(payload.customerPhone);
+  const digits = normalizeWhatsAppDigits(payload.contactPhone ?? payload.customerPhone);
   if (!digits) {
     return {
       status: 'skipped',
       provider: 'none',
-      reason: 'Customer WhatsApp phone number is missing',
+      reason: 'Booking contact_phone is missing; WhatsApp delivery skipped safely',
     };
   }
 
