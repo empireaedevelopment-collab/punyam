@@ -74,14 +74,14 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     setLoading(true);
     const userId = getUserId();
     const userBookingsPromise = userId 
-      ? fetch(`/api/backend/bookings?user=${userId}&date=${date}`).then(res => res.ok ? res.json() : { results: [] }).catch(() => ({ results: [] }))
+      ? fetch(`/api/backend/bookings/?user=${userId}&date=${date}`).then(res => res.ok ? res.json() : { results: [] }).catch(() => ({ results: [] }))
       : Promise.resolve({ results: [] });
 
     try {
       const [langs, tops, slotsResp, userBookingsResp] = await Promise.all([
-        fetch("/api/backend/languages").then(res => res.ok ? res.json() : []).catch(() => []),
-        fetch("/api/backend/consultation-topics").then(res => res.ok ? res.json() : []).catch(() => []),
-        fetch(`/api/backend/time-slots?astrologer=${astrologerId}&date=${date}`).then(res => res.ok ? res.json() : { results: [] }).catch(() => ({ results: [] })),
+        fetch("/api/backend/languages/").then(res => res.ok ? res.json() : []).catch(() => []),
+        fetch("/api/backend/consultation-topics/").then(res => res.ok ? res.json() : []).catch(() => []),
+        fetch(`/api/backend/time-slots/?astrologer=${astrologerId}&date=${date}`).then(res => res.ok ? res.json() : { results: [] }).catch(() => ({ results: [] })),
         userBookingsPromise
       ]);
 
@@ -211,6 +211,14 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       return;
     }
 
+    const razorpayKeyId = (process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "").trim();
+    if (!razorpayKeyId) {
+      setFormError(
+        "Payment gateway is not configured on this deployment (missing NEXT_PUBLIC_RAZORPAY_KEY_ID in Vercel environment variables)."
+      );
+      return;
+    }
+
     setBookingLoading(true);
     try {
       const noteParts = [`Booking by ${name}`];
@@ -239,7 +247,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         authHeaders["Authorization"] = `Bearer ${accessToken}`;
       }
 
-      const bookingRes = await fetch("/api/backend/bookings", {
+      const bookingRes = await fetch("/api/backend/bookings/", {
         method: "POST",
         headers: authHeaders,
         body: JSON.stringify(bookingPayload)
@@ -292,12 +300,12 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       ).trim();
 
       // Django's BookingCreateSerializer does not include `id` in POST /bookings/ responses.
-      // Resolve the newly created booking UUID from GET /api/backend/bookings?user={userId}
+      // Resolve the newly created booking UUID from GET /api/backend/bookings/?user={userId}
       // (which uses BookingSerializer and returns bookings newest-first).
       if (!createdBookingId) {
         try {
           const lookupRes = await fetch(
-            `/api/backend/bookings?user=${encodeURIComponent(String(userId))}`,
+            `/api/backend/bookings/?user=${encodeURIComponent(String(userId))}`,
             { headers: authHeaders }
           );
           if (lookupRes.ok) {
@@ -337,6 +345,22 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         return;
       }
 
+      const rollbackPendingBooking = async () => {
+        try {
+          await fetch(
+            `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/cancel/`,
+            {
+              method: "POST",
+              headers: authHeaders,
+              body: JSON.stringify({}),
+            }
+          );
+          fetchOptions();
+        } catch {
+          // Best-effort cleanup if payment never initialized
+        }
+      };
+
       // Load Razorpay
       const loadRazorpayScript = (): Promise<boolean> => {
         return new Promise((resolve) => {
@@ -351,6 +375,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
 
       const loaded = await loadRazorpayScript();
       if (!loaded) {
+        await rollbackPendingBooking();
         setFormError("Failed to load Razorpay. Please check your internet connection.");
         setBookingLoading(false);
         return;
@@ -371,20 +396,28 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
           ? createdBookingRef
           : createdBookingId.replace(/-/g, "").slice(0, 32);
 
-      const orderRes = await fetch("/api/razorpay/create-order", {
+      const orderRes = await fetch("/api/razorpay/create-order/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ amount: bookingAmount, bookingId: razorpayBookingId })
       });
       const orderData = await orderRes.json();
       if (!orderRes.ok) {
-        setFormError(orderData.error || "Failed to initiate payment");
+        await rollbackPendingBooking();
+        const rawErr = String(orderData.error || "");
+        if (/key_id|oauthToken/i.test(rawErr)) {
+          setFormError(
+            "Payment gateway is not configured on this deployment (missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET in Vercel environment variables)."
+          );
+        } else {
+          setFormError(rawErr || "Failed to initiate payment");
+        }
         setBookingLoading(false);
         return;
       }
 
       const options = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
+        key: razorpayKeyId,
         amount: orderData.amount,
         currency: orderData.currency,
         name: "Punyam Astrology",
@@ -402,7 +435,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
           let verifiedBooking: Record<string, any> | null = null;
           try {
             let verifyRes = await fetch(
-              `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/verify-payment`,
+              `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/verify-payment/`,
               {
                 method: "POST",
                 headers: verifyHeaders,
@@ -416,7 +449,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
             // Fall back to Django's existing confirm_payment action if verify-payment is not deployed (404 / proxy 502 on HTML 404)
             if (verifyRes.status === 404 || verifyRes.status === 502) {
               verifyRes = await fetch(
-                `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/confirm_payment`,
+                `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/confirm_payment/`,
                 {
                   method: "POST",
                   headers: verifyHeaders,
@@ -455,7 +488,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
             if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
               try {
                 const detailRes = await fetch(
-                  `/api/backend/bookings/${encodeURIComponent(createdBookingId)}`,
+                  `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/`,
                   { headers: verifyHeaders }
                 );
                 if (detailRes.ok) {
