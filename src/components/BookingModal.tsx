@@ -215,7 +215,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         topic: Number(formData.topicId),
         consultation_type: "book_call",
         time_slot: slotId,
-        duration_minutes: 30,
+        duration_minutes: 60,
         amount: 500.00,
         contact_phone: contactPhone,
         notes: noteParts.join(" | ")
@@ -822,7 +822,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
                   <span style={{ color: "#666", fontSize: "14px" }}>Duration</span>
-                  <span style={{ fontWeight: 600, color: "#333", fontSize: "14px" }}>30 mins</span>
+                  <span style={{ fontWeight: 600, color: "#333", fontSize: "14px" }}>60 mins</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "12px", borderTop: "1px dashed #ccc", marginTop: "4px" }}>
                   <span style={{ color: "#333", fontWeight: 600, fontSize: "16px" }}>Total Amount</span>

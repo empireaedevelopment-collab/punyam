@@ -39,7 +39,7 @@ function makeDynamicFixture(countryDigits: string) {
   const userId = crypto.randomInt(100, 9999);
   const astrologerId = crypto.randomInt(10, 99);
   const amount = crypto.randomInt(3, 12) * 100;
-  const durationMinutes = 30;
+  const durationMinutes = 60;
   return {
     bookingId,
     bookingReference: `TEST-${shortCode}`,
