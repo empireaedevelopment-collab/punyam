@@ -33,8 +33,17 @@ function getUserId(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+const CONSULTATION_PACKAGES = [
+  { duration: 20, label: "20 mins Call", amount: 200 },
+  { duration: 40, label: "40 mins Call", amount: 350 },
+  { duration: 60, label: "60 mins Call", amount: 500 },
+] as const;
+
 export default function BookingModal({ isOpen, onClose, astrologerName, astrologerId = 1 }: BookingModalProps) {
   const [languageId, setLanguageId] = useState<number>(1);
+  const [selectedDuration, setSelectedDuration] = useState<number>(20);
+  const selectedPackage =
+    CONSULTATION_PACKAGES.find((pkg) => pkg.duration === selectedDuration) ?? CONSULTATION_PACKAGES[0];
   const today = localToday();
   const [date, setDate] = useState<string>(today);
   const [timeOfDay, setTimeOfDay] = useState<"morning" | "afternoon" | "evening">("evening");
@@ -42,12 +51,12 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
 
   // No email field: the booking model has no contact fields, and since login is
   // required the astrologer already gets the account's name and email via
-  // user_details. The phone is validated but not sent yet - see handleBooking.
+  // user_details. The phone is validated and sent as Booking.contact_phone.
   const [formData, setFormData] = useState(() => ({
     // Prefilled from the signed-in account. The modal is only mounted in the
     // browser after Book Now is clicked, so localStorage is available here.
     name: typeof window !== "undefined" ? localStorage.getItem("user_name") || "" : "",
-    countryCode: "",
+    countryCode: "+91",
     phone: "",
     topicId: "1",
     notes: ""
@@ -215,8 +224,8 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         topic: Number(formData.topicId),
         consultation_type: "book_call",
         time_slot: slotId,
-        duration_minutes: 60,
-        amount: 500.00,
+        duration_minutes: selectedPackage.duration,
+        amount: selectedPackage.amount,
         contact_phone: contactPhone,
         notes: noteParts.join(" | ")
       };
@@ -597,6 +606,33 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               </div>
             </div>
 
+            {/* Package Selection */}
+            <div style={{ marginBottom: "30px" }}>
+              <p style={{ fontWeight: 600, color: "#333", marginBottom: "12px", fontSize: "15px" }}>Select Package</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", paddingBottom: "5px" }}>
+                {CONSULTATION_PACKAGES.map(pkg => (
+                  <button
+                    key={pkg.duration}
+                    type="button"
+                    onClick={() => setSelectedDuration(pkg.duration)}
+                    style={{
+                      padding: "10px 20px",
+                      borderRadius: "8px",
+                      border: selectedDuration === pkg.duration ? "1px solid #8ba145" : "1px solid #ddd",
+                      backgroundColor: selectedDuration === pkg.duration ? "#e9f2c6" : "#fff",
+                      fontWeight: selectedDuration === pkg.duration ? 600 : 500,
+                      color: "#333",
+                      whiteSpace: "nowrap",
+                      cursor: "pointer",
+                      transition: "all 0.2s"
+                    }}
+                  >
+                    {pkg.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Date Selection */}
             <div style={{ marginBottom: "30px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px" }}>
@@ -719,23 +755,23 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#444", marginBottom: "8px" }}>WhatsApp Phone Number</label>
+                <label style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#444", marginBottom: "8px" }}>Phone Number</label>
                 <div style={{ display: "flex" }}>
                   <input
                     type="tel"
                     name="countryCode"
                     value={formData.countryCode}
                     onChange={handleInputChange}
-                    placeholder="+Code"
+                    placeholder="+91"
                     aria-label="Country calling code"
                     style={{
-                      width: "82px",
-                      padding: "14px 10px",
+                      width: "64px",
+                      padding: "14px 8px",
                       backgroundColor: "#f5f5f5",
                       border: "1px solid #ccc",
                       borderRight: "none",
                       borderRadius: "8px 0 0 8px",
-                      color: "#333",
+                      color: "#555",
                       fontSize: "15px",
                       textAlign: "center"
                     }}
@@ -745,7 +781,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                     name="phone"
                     value={formData.phone}
                     onChange={handleInputChange}
-                    placeholder="Enter WhatsApp number"
+                    placeholder="Enter phone number"
                     style={{
                       flex: 1,
                       padding: "14px 16px",
@@ -822,11 +858,11 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
                   <span style={{ color: "#666", fontSize: "14px" }}>Duration</span>
-                  <span style={{ fontWeight: 600, color: "#333", fontSize: "14px" }}>60 mins</span>
+                  <span style={{ fontWeight: 600, color: "#333", fontSize: "14px" }}>{selectedPackage.duration} mins</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "12px", borderTop: "1px dashed #ccc", marginTop: "4px" }}>
                   <span style={{ color: "#333", fontWeight: 600, fontSize: "16px" }}>Total Amount</span>
-                  <span style={{ fontWeight: 700, color: "#8ba145", fontSize: "18px" }}>₹500</span>
+                  <span style={{ fontWeight: 700, color: "#8ba145", fontSize: "18px" }}>₹{selectedPackage.amount}</span>
                 </div>
               </div>
 
