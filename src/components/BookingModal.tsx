@@ -230,9 +230,18 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         notes: noteParts.join(" | ")
       };
 
+      const accessToken =
+        typeof window !== "undefined" ? localStorage.getItem("token") || "" : "";
+      const authHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (accessToken) {
+        authHeaders["Authorization"] = `Bearer ${accessToken}`;
+      }
+
       const bookingRes = await fetch("/api/backend/bookings", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders,
         body: JSON.stringify(bookingPayload)
       });
 
@@ -274,7 +283,54 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         return;
       }
 
-      const createdBookingId = String(bookingData?.id || "").trim();
+      let createdBookingRecord: Record<string, unknown> | null =
+        bookingData && typeof bookingData === "object"
+          ? (bookingData as Record<string, unknown>)
+          : null;
+      let createdBookingId = String(
+        bookingData?.id || bookingData?.booking_id || bookingData?.uuid || ""
+      ).trim();
+
+      // Django's BookingCreateSerializer does not include `id` in POST /bookings/ responses.
+      // Resolve the newly created booking UUID from GET /api/backend/bookings?user={userId}
+      // (which uses BookingSerializer and returns bookings newest-first).
+      if (!createdBookingId) {
+        try {
+          const lookupRes = await fetch(
+            `/api/backend/bookings?user=${encodeURIComponent(String(userId))}`,
+            { headers: authHeaders }
+          );
+          if (lookupRes.ok) {
+            const lookupData = (await lookupRes.json()) as {
+              results?: Array<Record<string, unknown>>;
+            } | Array<Record<string, unknown>>;
+            const userBookingsList = Array.isArray(lookupData)
+              ? lookupData
+              : Array.isArray(lookupData?.results)
+                ? lookupData.results
+                : [];
+            const matchedBooking =
+              userBookingsList.find(
+                (b) =>
+                  Number(b?.user) === userId &&
+                  Number(b?.time_slot) === slotId &&
+                  Number(b?.astrologer) === astrologerId
+              ) ||
+              userBookingsList.find(
+                (b) =>
+                  Number(b?.user) === userId &&
+                  Number(b?.time_slot) === slotId
+              );
+            if (matchedBooking?.id) {
+              createdBookingId = String(matchedBooking.id).trim();
+              createdBookingRecord = matchedBooking;
+            }
+          }
+        } catch (lookupErr) {
+          console.error("Failed to look up created booking ID:", lookupErr);
+        }
+      }
+
       if (!createdBookingId) {
         setFormError("Booking creation did not return a booking ID. Please try again.");
         setBookingLoading(false);
@@ -300,12 +356,25 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         return;
       }
 
-      // Create Razorpay order server-side
-      const bookingAmount = Number(bookingData?.amount ?? bookingPayload.amount);
+      // Create Razorpay order server-side.
+      // Keep the passed bookingId <= 32 chars so Razorpay receipt `booking_${bookingId}`
+      // always stays within Razorpay's strict 40-character limit.
+      const bookingAmount = Number(
+        createdBookingRecord?.amount ?? bookingData?.amount ?? bookingPayload.amount
+      );
+      const createdBookingRef =
+        typeof createdBookingRecord?.booking_reference === "string"
+          ? createdBookingRecord.booking_reference.trim()
+          : "";
+      const razorpayBookingId =
+        createdBookingRef && createdBookingRef.length <= 32
+          ? createdBookingRef
+          : createdBookingId.replace(/-/g, "").slice(0, 32);
+
       const orderRes = await fetch("/api/razorpay/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: bookingAmount, bookingId: createdBookingId })
+        body: JSON.stringify({ amount: bookingAmount, bookingId: razorpayBookingId })
       });
       const orderData = await orderRes.json();
       if (!orderRes.ok) {
@@ -327,19 +396,12 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         },
         theme: { color: "#c19b63" },
         handler: async (response: any) => {
-          // Step 2: Verify Razorpay payment with Django backend before confirming or notifying
-          const accessToken =
-            typeof window !== "undefined" ? localStorage.getItem("token") || "" : "";
-          const verifyHeaders: Record<string, string> = {
-            "Content-Type": "application/json",
-          };
-          if (accessToken) {
-            verifyHeaders["Authorization"] = `Bearer ${accessToken}`;
-          }
+          // Step 2: Verify/confirm Razorpay payment with Django backend before confirming or notifying
+          const verifyHeaders: Record<string, string> = { ...authHeaders };
 
           let verifiedBooking: Record<string, any> | null = null;
           try {
-            const verifyRes = await fetch(
+            let verifyRes = await fetch(
               `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/verify-payment`,
               {
                 method: "POST",
@@ -351,6 +413,22 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                 }),
               }
             );
+            // Fall back to Django's existing confirm_payment action if verify-payment is not deployed (404 / proxy 502 on HTML 404)
+            if (verifyRes.status === 404 || verifyRes.status === 502) {
+              verifyRes = await fetch(
+                `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/confirm_payment`,
+                {
+                  method: "POST",
+                  headers: verifyHeaders,
+                  body: JSON.stringify({
+                    payment_id: response?.razorpay_payment_id,
+                    razorpay_order_id: response?.razorpay_order_id,
+                    razorpay_payment_id: response?.razorpay_payment_id,
+                    razorpay_signature: response?.razorpay_signature,
+                  }),
+                }
+              );
+            }
             verifiedBooking = await verifyRes.json().catch(() => null);
             if (!verifyRes.ok) {
               setFormError(
@@ -372,7 +450,8 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
           // Step 3: Fetch confirmed booking details and send WhatsApp + Email confirmation
           // Notification failure must never corrupt or block an already confirmed booking.
           try {
-            let latestBooking: Record<string, any> | null = verifiedBooking;
+            let latestBooking: Record<string, any> | null =
+              verifiedBooking || (createdBookingRecord as Record<string, any> | null);
             if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
               try {
                 const detailRes = await fetch(
@@ -383,7 +462,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                   latestBooking = await detailRes.json();
                 }
               } catch {
-                // Fall back to verifiedBooking / bookingData
+                // Fall back to verifiedBooking / createdBookingRecord / bookingData
               }
             }
 
@@ -404,12 +483,14 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
             const bookingReference = String(
               latestBooking?.booking_reference ||
                 verifiedBooking?.booking_reference ||
+                createdBookingRef ||
                 bookingData?.booking_reference ||
                 createdBookingId
             );
             const customerEmail =
               latestBooking?.user_details?.email ||
               verifiedBooking?.user_details?.email ||
+              (createdBookingRecord?.user_details as { email?: string } | undefined)?.email ||
               bookingData?.user_details?.email ||
               "";
             const resolvedContactPhone =
@@ -417,9 +498,11 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
                 ? latestBooking.contact_phone.trim()
                 : typeof verifiedBooking?.contact_phone === "string" && verifiedBooking.contact_phone.trim()
                   ? verifiedBooking.contact_phone.trim()
-                  : typeof bookingData?.contact_phone === "string" && bookingData.contact_phone.trim()
-                    ? bookingData.contact_phone.trim()
-                    : contactPhone;
+                  : typeof createdBookingRecord?.contact_phone === "string" && createdBookingRecord.contact_phone.trim()
+                    ? createdBookingRecord.contact_phone.trim()
+                    : typeof bookingData?.contact_phone === "string" && bookingData.contact_phone.trim()
+                      ? bookingData.contact_phone.trim()
+                      : contactPhone;
 
             await fetch("/api/bookings/notify/", {
               method: "POST",
