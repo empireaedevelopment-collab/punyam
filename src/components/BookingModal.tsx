@@ -69,6 +69,10 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
   const [loading, setLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [confirmedBookingRef, setConfirmedBookingRef] = useState<string>("");
+
+  const isBookingWithoutPayment =
+    (process.env.NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT || "").trim().toLowerCase() === "true";
 
   const fetchOptions = async () => {
     setLoading(true);
@@ -119,6 +123,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     } else {
       // Reset success state so re-opening the modal starts fresh
       setBookingSuccess(false);
+      setConfirmedBookingRef("");
       setFormError(null);
     }
     // astrologerId matters: the slots URL is per astrologer.
@@ -212,7 +217,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     }
 
     const razorpayKeyId = (process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "").trim();
-    if (!razorpayKeyId) {
+    if (!isBookingWithoutPayment && !razorpayKeyId) {
       setFormError(
         "Payment gateway is not configured on this deployment (missing NEXT_PUBLIC_RAZORPAY_KEY_ID in Vercel environment variables)."
       );
@@ -345,6 +350,138 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         return;
       }
 
+      const bookingAmount = Number(
+        createdBookingRecord?.amount ?? bookingData?.amount ?? bookingPayload.amount
+      );
+      const createdBookingRef =
+        typeof createdBookingRecord?.booking_reference === "string"
+          ? createdBookingRecord.booking_reference.trim()
+          : "";
+
+      const sendBookingCreatedNotifications = async (
+        verifiedBooking: Record<string, any> | null,
+        paymentId: string,
+        isUnpaidBooking: boolean
+      ) => {
+        // Fetch booking details if needed and trigger WhatsApp + Email notifications.
+        // Notification failure must never corrupt or block an already created/confirmed booking.
+        let resolvedRef = createdBookingRef || createdBookingId;
+        try {
+          let latestBooking: Record<string, any> | null =
+            verifiedBooking || (createdBookingRecord as Record<string, any> | null);
+          if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
+            try {
+              const detailRes = await fetch(
+                `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/`,
+                { headers: authHeaders }
+              );
+              if (detailRes.ok) {
+                latestBooking = await detailRes.json();
+              }
+            } catch {
+              // Fall back to verifiedBooking / createdBookingRecord / bookingData
+            }
+          }
+
+          const selectedLang =
+            latestBooking?.language_details?.name ||
+            displayLanguages.find((l) => l.id === languageId)?.name ||
+            "";
+          const selectedTopicObj = displayTopics.find(
+            (t: any) => String(t.id) === String(formData.topicId)
+          );
+          const selectedTopic =
+            latestBooking?.topic_details?.name ||
+            selectedTopicObj?.name ||
+            selectedTopicObj?.title ||
+            selectedTopicObj?.topic ||
+            "";
+
+          const bookingReference = String(
+            latestBooking?.booking_reference ||
+              verifiedBooking?.booking_reference ||
+              createdBookingRef ||
+              bookingData?.booking_reference ||
+              createdBookingId
+          );
+          resolvedRef = bookingReference;
+
+          const customerEmail =
+            latestBooking?.user_details?.email ||
+            verifiedBooking?.user_details?.email ||
+            (createdBookingRecord?.user_details as { email?: string } | undefined)?.email ||
+            bookingData?.user_details?.email ||
+            "";
+          const resolvedContactPhone =
+            typeof latestBooking?.contact_phone === "string" && latestBooking.contact_phone.trim()
+              ? latestBooking.contact_phone.trim()
+              : typeof verifiedBooking?.contact_phone === "string" && verifiedBooking.contact_phone.trim()
+                ? verifiedBooking.contact_phone.trim()
+                : typeof createdBookingRecord?.contact_phone === "string" && createdBookingRecord.contact_phone.trim()
+                  ? createdBookingRecord.contact_phone.trim()
+                  : typeof bookingData?.contact_phone === "string" && bookingData.contact_phone.trim()
+                    ? bookingData.contact_phone.trim()
+                    : contactPhone;
+
+          await fetch("/api/bookings/notify/", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              bookingId: createdBookingId,
+              bookingReference,
+              userId,
+              customerName: name,
+              contactPhone: resolvedContactPhone,
+              customerPhone: resolvedContactPhone,
+              customerEmail,
+              astrologerName:
+                latestBooking?.astrologer_details?.name || astrologerName,
+              bookingDate:
+                latestBooking?.time_slot_details?.date || date,
+              timeSlot:
+                latestBooking?.time_slot_details?.time ||
+                latestBooking?.time_slot_details?.start_time ||
+                selectedSlotLabel ||
+                "",
+              durationMinutes: Number(
+                latestBooking?.duration_minutes ??
+                  bookingData?.duration_minutes ??
+                  bookingPayload.duration_minutes
+              ),
+              amount: isUnpaidBooking
+                ? 0
+                : Number(
+                    latestBooking?.amount ??
+                      verifiedBooking?.amount ??
+                      bookingAmount
+                  ),
+              language: selectedLang,
+              topic: selectedTopic,
+              paymentId: isUnpaidBooking
+                ? ""
+                : latestBooking?.payment_id ||
+                  verifiedBooking?.payment_id ||
+                  paymentId ||
+                  "",
+            }),
+          });
+        } catch (notifyErr) {
+          console.error("Failed to send booking notifications:", notifyErr);
+        }
+        return resolvedRef;
+      };
+
+      // Temporary payment-bypass mode (controlled by NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT=true):
+      // Skip Razorpay order/checkout/verification, keep Django status as unpaid "pending"
+      // with no fake payment_id, and trigger the booking notification flow directly.
+      if (isBookingWithoutPayment) {
+        const finalRef = await sendBookingCreatedNotifications(null, "", true);
+        setConfirmedBookingRef(finalRef);
+        setBookingLoading(false);
+        setBookingSuccess(true);
+        return;
+      }
+
       const rollbackPendingBooking = async () => {
         try {
           await fetch(
@@ -384,13 +521,6 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       // Create Razorpay order server-side.
       // Keep the passed bookingId <= 32 chars so Razorpay receipt `booking_${bookingId}`
       // always stays within Razorpay's strict 40-character limit.
-      const bookingAmount = Number(
-        createdBookingRecord?.amount ?? bookingData?.amount ?? bookingPayload.amount
-      );
-      const createdBookingRef =
-        typeof createdBookingRecord?.booking_reference === "string"
-          ? createdBookingRecord.booking_reference.trim()
-          : "";
       const razorpayBookingId =
         createdBookingRef && createdBookingRef.length <= 32
           ? createdBookingRef
@@ -481,105 +611,12 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
           }
 
           // Step 3: Fetch confirmed booking details and send WhatsApp + Email confirmation
-          // Notification failure must never corrupt or block an already confirmed booking.
-          try {
-            let latestBooking: Record<string, any> | null =
-              verifiedBooking || (createdBookingRecord as Record<string, any> | null);
-            if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
-              try {
-                const detailRes = await fetch(
-                  `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/`,
-                  { headers: verifyHeaders }
-                );
-                if (detailRes.ok) {
-                  latestBooking = await detailRes.json();
-                }
-              } catch {
-                // Fall back to verifiedBooking / createdBookingRecord / bookingData
-              }
-            }
-
-            const selectedLang =
-              latestBooking?.language_details?.name ||
-              displayLanguages.find((l) => l.id === languageId)?.name ||
-              "";
-            const selectedTopicObj = displayTopics.find(
-              (t: any) => String(t.id) === String(formData.topicId)
-            );
-            const selectedTopic =
-              latestBooking?.topic_details?.name ||
-              selectedTopicObj?.name ||
-              selectedTopicObj?.title ||
-              selectedTopicObj?.topic ||
-              "";
-
-            const bookingReference = String(
-              latestBooking?.booking_reference ||
-                verifiedBooking?.booking_reference ||
-                createdBookingRef ||
-                bookingData?.booking_reference ||
-                createdBookingId
-            );
-            const customerEmail =
-              latestBooking?.user_details?.email ||
-              verifiedBooking?.user_details?.email ||
-              (createdBookingRecord?.user_details as { email?: string } | undefined)?.email ||
-              bookingData?.user_details?.email ||
-              "";
-            const resolvedContactPhone =
-              typeof latestBooking?.contact_phone === "string" && latestBooking.contact_phone.trim()
-                ? latestBooking.contact_phone.trim()
-                : typeof verifiedBooking?.contact_phone === "string" && verifiedBooking.contact_phone.trim()
-                  ? verifiedBooking.contact_phone.trim()
-                  : typeof createdBookingRecord?.contact_phone === "string" && createdBookingRecord.contact_phone.trim()
-                    ? createdBookingRecord.contact_phone.trim()
-                    : typeof bookingData?.contact_phone === "string" && bookingData.contact_phone.trim()
-                      ? bookingData.contact_phone.trim()
-                      : contactPhone;
-
-            await fetch("/api/bookings/notify/", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                bookingId: createdBookingId,
-                bookingReference,
-                userId,
-                customerName: name,
-                contactPhone: resolvedContactPhone,
-                customerPhone: resolvedContactPhone,
-                customerEmail,
-                astrologerName:
-                  latestBooking?.astrologer_details?.name || astrologerName,
-                bookingDate:
-                  latestBooking?.time_slot_details?.date || date,
-                timeSlot:
-                  latestBooking?.time_slot_details?.time ||
-                  latestBooking?.time_slot_details?.start_time ||
-                  selectedSlotLabel ||
-                  "",
-                durationMinutes: Number(
-                  latestBooking?.duration_minutes ??
-                    bookingData?.duration_minutes ??
-                    bookingPayload.duration_minutes
-                ),
-                amount: Number(
-                  latestBooking?.amount ??
-                    verifiedBooking?.amount ??
-                    bookingAmount
-                ),
-                language: selectedLang,
-                topic: selectedTopic,
-                paymentId:
-                  latestBooking?.payment_id ||
-                  verifiedBooking?.payment_id ||
-                  response?.razorpay_payment_id ||
-                  "",
-              }),
-            });
-          } catch (notifyErr) {
-            console.error("Failed to send booking notifications:", notifyErr);
-          }
-
+          const finalRef = await sendBookingCreatedNotifications(
+            verifiedBooking,
+            String(response?.razorpay_payment_id || ""),
+            false
+          );
+          setConfirmedBookingRef(finalRef);
           setBookingLoading(false);
           setBookingSuccess(true);
         },
@@ -656,6 +693,11 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
           <div style={{ padding: '60px 40px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', minHeight: '400px', flex: 1 }}>
             <CheckCircle2 size={80} color="#8ba145" style={{ marginBottom: '24px' }} />
             <h2 style={{ fontSize: '28px', color: '#222', marginBottom: '16px' }}>Booking Successful!</h2>
+            {confirmedBookingRef && (
+              <p style={{ color: '#444', fontSize: '14px', fontWeight: 600, marginBottom: '12px' }}>
+                Booking Reference: {confirmedBookingRef}
+              </p>
+            )}
             <p style={{ color: '#666', fontSize: '16px', marginBottom: '32px', maxWidth: '400px', lineHeight: 1.6 }}>
               Your consultation is booked{selectedSlotLabel ? ` for ${date} at ${selectedSlotLabel}` : ""}. Join it from your dashboard, starting 5 minutes before the scheduled time. Our team will contact you with the payment and confirmation details.
             </p>
@@ -663,6 +705,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               <button
                 onClick={() => {
                   setBookingSuccess(false);
+                  setConfirmedBookingRef("");
                   onClose();
                 }}
                 style={{

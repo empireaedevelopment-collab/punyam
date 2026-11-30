@@ -26,6 +26,13 @@ const BLOCKED_CONFIRMATION_STATUSES = new Set([
   'expired',
 ]);
 
+function isBookingWithoutPaymentEnabled(): boolean {
+  return (
+    (process.env.BOOKING_WITHOUT_PAYMENT || '').trim().toLowerCase() === 'true' ||
+    (process.env.NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT || '').trim().toLowerCase() === 'true'
+  );
+}
+
 export async function POST(request: NextRequest) {
   let lockToken = '';
   let lockedBookingId = '';
@@ -52,7 +59,13 @@ export async function POST(request: NextRequest) {
 
     const djangoBooking = bookingLookup.booking;
     const backendStatus = String(djangoBooking?.status || '').toLowerCase();
-    if (backendStatus && BLOCKED_CONFIRMATION_STATUSES.has(backendStatus)) {
+    const isUnpaidTestBooking =
+      isBookingWithoutPaymentEnabled() && backendStatus === 'pending';
+    if (
+      backendStatus &&
+      BLOCKED_CONFIRMATION_STATUSES.has(backendStatus) &&
+      !isUnpaidTestBooking
+    ) {
       return NextResponse.json(
         {
           error: `Booking status is "${djangoBooking?.status}". Notifications are sent only after payment verification confirms the booking.`,
@@ -139,9 +152,12 @@ export async function POST(request: NextRequest) {
     const resolvedDuration = Number(
       djangoBooking?.duration_minutes ?? body.durationMinutes ?? existing?.durationMinutes ?? 0
     );
-    const resolvedAmount = Number(
-      djangoBooking?.amount ?? body.amount ?? existing?.amount ?? 0
-    );
+    // When BOOKING_WITHOUT_PAYMENT=true for an unpaid "pending" test booking,
+    // pass amount=0 and paymentId="" so existing templates omit "Amount Paid"
+    // and never falsely claim payment succeeded.
+    const resolvedAmount = isUnpaidTestBooking
+      ? 0
+      : Number(djangoBooking?.amount ?? body.amount ?? existing?.amount ?? 0);
 
     const payload: BookingNotificationPayload = {
       bookingId,
@@ -168,9 +184,9 @@ export async function POST(request: NextRequest) {
       topic: String(
         djangoBooking?.topic_details?.name || body.topic || existing?.topic || ''
       ).trim(),
-      paymentId: String(
-        djangoBooking?.payment_id || body.paymentId || existing?.paymentId || ''
-      ).trim(),
+      paymentId: isUnpaidTestBooking
+        ? ''
+        : String(djangoBooking?.payment_id || body.paymentId || existing?.paymentId || '').trim(),
     };
 
     // Compute day-before reminder date strictly in Asia/Kolkata timezone
