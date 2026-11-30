@@ -80,6 +80,8 @@ export function normalizeCartItems(raw: unknown): CartItem[] {
     if (existing) {
       merged.set(normalized.id, {
         ...existing,
+        name: normalized.name || existing.name,
+        image: normalized.image || existing.image,
         price: normalized.price > 0 ? normalized.price : existing.price,
         quantity: existing.quantity + normalized.quantity,
       });
@@ -126,16 +128,62 @@ export function calculateCartTotals(
   };
 }
 
-function getCurrentAuthOwner(): string {
+/**
+ * Safely decodes the payload of a JWT token (base64url) to extract a stable
+ * user identity (user_id / id / sub / email) across logins instead of relying
+ * on a rotating token signature.
+ */
+export function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const json =
+      typeof atob === 'function'
+        ? atob(padded)
+        : Buffer.from(padded, 'base64').toString('utf8');
+    const parsed = JSON.parse(json);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isValidStoredValue(val: string | null): val is string {
+  if (!val) return false;
+  const trimmed = val.trim();
+  return trimmed.length > 0 && trimmed !== 'undefined' && trimmed !== 'null';
+}
+
+export function getCurrentAuthOwner(): string {
   if (typeof window === 'undefined') return 'guest';
   try {
-    const userId = localStorage.getItem('user_id');
-    if (userId && userId !== 'undefined' && userId !== 'null') {
-      return `user:${userId}`;
+    const rawUserId = localStorage.getItem('user_id');
+    if (isValidStoredValue(rawUserId)) {
+      return `user:${rawUserId.trim()}`;
     }
-    const token = localStorage.getItem('token');
-    if (token && token !== 'undefined' && token !== 'null') {
-      return `token:${token.slice(-16)}`;
+
+    const rawToken = localStorage.getItem('token');
+    if (isValidStoredValue(rawToken)) {
+      const payload = decodeJwtPayload(rawToken.trim());
+      const jwtUserId = payload?.user_id ?? payload?.id ?? payload?.sub;
+      if (jwtUserId !== undefined && jwtUserId !== null && isValidStoredValue(String(jwtUserId))) {
+        return `user:${String(jwtUserId).trim()}`;
+      }
+      const jwtEmail = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
+      if (jwtEmail) {
+        return `email:${jwtEmail}`;
+      }
+    }
+
+    const rawEmail = localStorage.getItem('user_email');
+    if (isValidStoredValue(rawEmail)) {
+      return `email:${rawEmail.trim().toLowerCase()}`;
+    }
+
+    if (isValidStoredValue(rawToken)) {
+      return `token:${rawToken.trim().slice(-16)}`;
     }
   } catch {
     // Ignore storage access errors
@@ -143,11 +191,30 @@ function getCurrentAuthOwner(): string {
   return 'guest';
 }
 
+function getSecondaryEmailOwner(primaryOwner: string): string | null {
+  if (typeof window === 'undefined' || primaryOwner === 'guest' || primaryOwner.startsWith('email:')) {
+    return null;
+  }
+  try {
+    const rawEmail = localStorage.getItem('user_email');
+    if (isValidStoredValue(rawEmail)) {
+      return `email:${rawEmail.trim().toLowerCase()}`;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 export function clearCartStorage(owner?: string): void {
   if (typeof window === 'undefined') return;
   const keysToRemove = new Set<string>([CART_STORAGE_KEY, CART_OWNER_KEY]);
   if (owner && owner !== 'guest') {
     keysToRemove.add(getCartStorageKey(owner));
+    const secondary = getSecondaryEmailOwner(owner);
+    if (secondary) {
+      keysToRemove.add(getCartStorageKey(secondary));
+    }
   }
   for (const key of keysToRemove) {
     try {
@@ -201,133 +268,189 @@ function persistCartItems(items: CartItem[], owner: string): void {
   }
 }
 
+/**
+ * Loads the cart for a logged-in user and merges any items they added while
+ * browsing as a guest before logging in (plus any secondary email-keyed items),
+ * then clears the guest key so those items stay tied strictly to this user.
+ */
+function loadAndMergeUserCart(owner: string): CartItem[] {
+  const primaryItems = readCartItemsForOwner(owner);
+  const secondaryOwner = getSecondaryEmailOwner(owner);
+  const secondaryItems = secondaryOwner ? readCartItemsForOwner(secondaryOwner) : [];
+
+  // Only merge guest cart items that truly belong to an unauthenticated guest session
+  // (never absorb a stale shared key from another logged-in account).
+  const storedOwner =
+    typeof window !== 'undefined' ? (localStorage.getItem(CART_OWNER_KEY) || '').trim() : '';
+  const shouldMergeGuest = !storedOwner || storedOwner === 'guest' || storedOwner === owner;
+  const guestItems = shouldMergeGuest ? readCartItemsForOwner('guest') : [];
+
+  const merged = normalizeCartItems([...primaryItems, ...secondaryItems, ...guestItems]);
+
+  if (guestItems.length > 0 || secondaryItems.length > 0 || merged.length > 0) {
+    persistCartItems(merged, owner);
+  }
+  if (guestItems.length > 0) {
+    try {
+      localStorage.removeItem(CART_STORAGE_KEY);
+      sessionStorage.removeItem(CART_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (secondaryOwner && secondaryItems.length > 0) {
+    try {
+      localStorage.removeItem(getCartStorageKey(secondaryOwner));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  return merged;
+}
+
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [items, setItems] = useState<CartItem[]>([]);
+  const itemsRef = useRef<CartItem[]>([]);
   const ownerRef = useRef<string>('guest');
-  const hydratedRef = useRef<boolean>(false);
+  const initializedRef = useRef<boolean>(false);
 
-  // Hydrate safely from the active user's own cart key on mount
+  const commitItems = useCallback((next: CartItem[]) => {
+    itemsRef.current = next;
+    setItems(next);
+  }, []);
+
+  const syncCartWithAuth = useCallback((forceReload = false) => {
+    const nextOwner = getCurrentAuthOwner();
+    const prevOwner = ownerRef.current;
+
+    if (initializedRef.current && !forceReload && nextOwner === prevOwner) {
+      return;
+    }
+
+    ownerRef.current = nextOwner;
+    initializedRef.current = true;
+
+    try {
+      if (nextOwner === 'guest') {
+        const storedOwner = (localStorage.getItem(CART_OWNER_KEY) || '').trim();
+        // If transitioning from a logged-in user to guest (logout), hide cart and
+        // never leak another user's legacy shared cart into the logged-out session.
+        if ((prevOwner && prevOwner !== 'guest') || (storedOwner && storedOwner !== 'guest')) {
+          clearGuestCartStorage();
+          commitItems([]);
+          return;
+        }
+        const guestItems = readCartItemsForOwner('guest');
+        commitItems(guestItems);
+        return;
+      }
+
+      // Logged-in user: load their saved cart AND merge any items added before login.
+      const userItems = loadAndMergeUserCart(nextOwner);
+      commitItems(userItems);
+    } catch {
+      commitItems([]);
+    }
+  }, [commitItems]);
+
+  // Hydrate safely on mount and resync on route change, login/logout, tab focus, or cross-tab storage
   useEffect(() => {
     let cancelled = false;
 
     queueMicrotask(() => {
       if (cancelled) return;
-      const currentOwner = getCurrentAuthOwner();
-      ownerRef.current = currentOwner;
-
-      try {
-        // Never leak another user's legacy shared cart into a logged-in or logged-out session
-        const storedOwner = localStorage.getItem(CART_OWNER_KEY) || '';
-        if (currentOwner === 'guest' && storedOwner && storedOwner !== 'guest') {
-          clearGuestCartStorage();
-        }
-
-        const loaded = readCartItemsForOwner(currentOwner);
-        setItems(loaded);
-        if (loaded.length > 0) {
-          persistCartItems(loaded, currentOwner);
-        }
-      } catch {
-        setItems([]);
-      } finally {
-        hydratedRef.current = true;
-      }
+      syncCartWithAuth(!initializedRef.current);
     });
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Switch active cart immediately on login, logout, or account switch:
-  // - On logout -> active cart becomes empty (user's own saved cart stays stored for when THEY log back in)
-  // - On login as same user -> restores THAT user's saved cart
-  // - On login as another user -> loads THAT user's cart (empty if none), never previous user's cart
-  useEffect(() => {
-    const syncAuthCart = () => {
-      if (!hydratedRef.current) return;
-      const nextOwner = getCurrentAuthOwner();
-      const prevOwner = ownerRef.current;
-
-      if (nextOwner === prevOwner) return;
-
-      ownerRef.current = nextOwner;
-
-      if (nextOwner === 'guest') {
-        clearGuestCartStorage();
-        setItems([]);
-        return;
-      }
-
-      const nextUserItems = readCartItemsForOwner(nextOwner);
-      setItems(nextUserItems);
+    const handleAuthChange = () => {
+      syncCartWithAuth(true);
     };
 
     const handleStorage = (e: StorageEvent) => {
       const currentOwner = getCurrentAuthOwner();
       const activeKey = getCartStorageKey(currentOwner);
-      if (e.key === activeKey) {
-        setItems(readCartItemsForOwner(currentOwner));
+      if (e.key === activeKey || e.key === CART_STORAGE_KEY) {
+        syncCartWithAuth(true);
         return;
       }
-      if (e.key === 'token' || e.key === 'user_id' || e.key === CART_OWNER_KEY) {
-        syncAuthCart();
+      if (e.key === 'token' || e.key === 'user_id' || e.key === 'user_email' || e.key === CART_OWNER_KEY) {
+        syncCartWithAuth(true);
       }
     };
 
-    syncAuthCart();
-    window.addEventListener('auth-change', syncAuthCart);
-    window.addEventListener('storage', handleStorage);
-    return () => {
-      window.removeEventListener('auth-change', syncAuthCart);
-      window.removeEventListener('storage', handleStorage);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncCartWithAuth(false);
+      }
     };
-  }, [pathname]);
+
+    window.addEventListener('auth-change', handleAuthChange);
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', handleAuthChange);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('auth-change', handleAuthChange);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleAuthChange);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [pathname, syncCartWithAuth]);
 
   const addToCart = useCallback((rawItem: CartItem) => {
     const normalized = normalizeCartItem(rawItem);
     if (!normalized) return;
 
     const currentOwner = getCurrentAuthOwner();
-    ownerRef.current = currentOwner;
-    hydratedRef.current = true;
+    const baseItems =
+      initializedRef.current && ownerRef.current === currentOwner
+        ? itemsRef.current
+        : currentOwner === 'guest'
+          ? readCartItemsForOwner('guest')
+          : loadAndMergeUserCart(currentOwner);
 
-    setItems((prev) => {
-      const existing = prev.find((i) => String(i.id) === normalized.id);
-      const next = existing
-        ? prev.map((i) =>
-            String(i.id) === normalized.id
-              ? {
-                  ...i,
-                  id: normalized.id,
-                  name: normalized.name || i.name,
-                  image: normalized.image || i.image,
-                  price: normalized.price > 0 ? normalized.price : parseCartPrice(i.price),
-                  quantity: normalizeQuantity(i.quantity) + normalized.quantity,
-                }
-              : i
-          )
-        : [...prev, normalized];
-      persistCartItems(next, currentOwner);
-      return next;
-    });
-  }, []);
+    ownerRef.current = currentOwner;
+    initializedRef.current = true;
+
+    const existing = baseItems.find((i) => String(i.id) === normalized.id);
+    const next = existing
+      ? baseItems.map((i) =>
+          String(i.id) === normalized.id
+            ? {
+                ...i,
+                id: normalized.id,
+                name: normalized.name || i.name,
+                image: normalized.image || i.image,
+                price: normalized.price > 0 ? normalized.price : parseCartPrice(i.price),
+                quantity: normalizeQuantity(i.quantity) + normalized.quantity,
+              }
+            : i
+        )
+      : [...baseItems, normalized];
+
+    persistCartItems(next, currentOwner);
+    commitItems(next);
+  }, [commitItems]);
 
   const removeFromCart = useCallback((id: string) => {
     const targetId = String(id).trim();
     const currentOwner = getCurrentAuthOwner();
-    ownerRef.current = currentOwner;
-    hydratedRef.current = true;
+    const baseItems =
+      initializedRef.current && ownerRef.current === currentOwner
+        ? itemsRef.current
+        : readCartItemsForOwner(currentOwner);
 
-    setItems((prev) => {
-      const next = prev.filter((i) => String(i.id) !== targetId);
-      persistCartItems(next, currentOwner);
-      return next;
-    });
-  }, []);
+    ownerRef.current = currentOwner;
+    initializedRef.current = true;
+
+    const next = baseItems.filter((i) => String(i.id) !== targetId);
+    persistCartItems(next, currentOwner);
+    commitItems(next);
+  }, [commitItems]);
 
   const updateQuantity = useCallback((id: string, quantity: number) => {
     const parsedQty = Math.floor(Number(quantity));
@@ -335,42 +458,49 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     const targetId = String(id).trim();
     const currentOwner = getCurrentAuthOwner();
-    ownerRef.current = currentOwner;
-    hydratedRef.current = true;
+    const baseItems =
+      initializedRef.current && ownerRef.current === currentOwner
+        ? itemsRef.current
+        : readCartItemsForOwner(currentOwner);
 
-    setItems((prev) => {
-      const next = prev.map((i) =>
-        String(i.id) === targetId
-          ? {
-              ...i,
-              id: targetId,
-              price: parseCartPrice(i.price),
-              quantity: parsedQty,
-            }
-          : i
-      );
-      persistCartItems(next, currentOwner);
-      return next;
-    });
-  }, []);
+    ownerRef.current = currentOwner;
+    initializedRef.current = true;
+
+    const next = baseItems.map((i) =>
+      String(i.id) === targetId
+        ? {
+            ...i,
+            id: targetId,
+            price: parseCartPrice(i.price),
+            quantity: parsedQty,
+          }
+        : i
+    );
+    persistCartItems(next, currentOwner);
+    commitItems(next);
+  }, [commitItems]);
 
   const clearCart = useCallback(() => {
     // Permanently clear the active user's cart (e.g., after checkout completion)
     const currentOwner = getCurrentAuthOwner();
     clearCartStorage(currentOwner);
     ownerRef.current = currentOwner;
-    hydratedRef.current = true;
-    setItems([]);
-  }, []);
+    initializedRef.current = true;
+    commitItems([]);
+  }, [commitItems]);
 
   const clearActiveCartOnLogout = useCallback(() => {
-    // Clear active in-memory & guest/shared cart synchronously on logout while preserving
-    // the logged-out user's own per-user cart so it restores when THEY log back in.
+    // Save the logged-in user's current cart before hiding it so it is never lost
+    // on logout and restores automatically when THIS user logs back in.
+    const currentOwner = getCurrentAuthOwner();
+    if (currentOwner !== 'guest' && itemsRef.current.length > 0) {
+      persistCartItems(itemsRef.current, currentOwner);
+    }
     clearGuestCartStorage();
     ownerRef.current = 'guest';
-    hydratedRef.current = true;
-    setItems([]);
-  }, []);
+    initializedRef.current = true;
+    commitItems([]);
+  }, [commitItems]);
 
   const { cartCount, subtotal: cartTotal } = calculateCartTotals(items);
 

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Mail, Lock, User, ArrowRight, CheckCircle2, Phone, Eye, EyeOff } from "lucide-react";
+import { decodeJwtPayload } from "../../context/CartContext";
 import styles from "./login.module.css";
 
 export default function AuthPortal() {
@@ -64,16 +65,35 @@ export default function AuthPortal() {
 
       setSuccess(isLogin ? "Logged in successfully!" : "Registered successfully! Please login.");
       if (isLogin) {
-        if (data.token || data.access) {
-          localStorage.setItem('token', data.token || data.access);
+        const authToken = data.token || data.access || "";
+        if (authToken) {
+          localStorage.setItem('token', String(authToken));
         }
-        if (data.user_id || data.id || data.user?.id) {
-          localStorage.setItem('user_id', data.user_id || data.id || data.user?.id);
+        const jwtPayload = authToken ? decodeJwtPayload(String(authToken)) : null;
+        const resolvedUserId =
+          data.user_id ??
+          data.id ??
+          data.user?.id ??
+          data.user?.pk ??
+          jwtPayload?.user_id ??
+          jwtPayload?.id ??
+          jwtPayload?.sub;
+        if (resolvedUserId !== undefined && resolvedUserId !== null && String(resolvedUserId).trim()) {
+          localStorage.setItem('user_id', String(resolvedUserId).trim());
+        }
+        const resolvedEmail = String(
+          data.email || data.user?.email || jwtPayload?.email || formData.email || ""
+        )
+          .trim()
+          .toLowerCase();
+        if (resolvedEmail) {
+          localStorage.setItem('user_email', resolvedEmail);
         }
         const name = data.first_name || data.user?.first_name || data.name || data.user?.name;
         if (name) {
           localStorage.setItem('user_name', name);
         }
+        window.dispatchEvent(new Event('auth-change'));
         router.push("/");
       } else {
         setIsLogin(true);

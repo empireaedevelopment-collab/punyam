@@ -167,6 +167,7 @@ export default function DashboardPage() {
     localStorage.removeItem("token");
     localStorage.removeItem("user_id");
     localStorage.removeItem("user_name");
+    localStorage.removeItem("user_email");
     window.dispatchEvent(new Event("auth-change"));
     window.location.href = "/";
   };
