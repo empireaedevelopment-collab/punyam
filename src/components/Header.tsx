@@ -1,23 +1,52 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { usePathname } from "next/navigation";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { Search, User, Menu, X } from "lucide-react";
 import CartIcon from "./CartIcon";
 import styles from "./components.module.css";
 
-export default function Header() {
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
+function getAuthSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  const token = localStorage.getItem("token");
+  const userId = localStorage.getItem("user_id");
+  const hasToken = Boolean(token && token !== "undefined" && token !== "null");
+  const hasUserId = Boolean(userId && userId !== "undefined" && userId !== "null");
+  return hasToken || hasUserId;
+}
 
+function getServerAuthSnapshot(): boolean {
+  return false;
+}
+
+function subscribeAuth(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener("auth-change", onStoreChange);
+  window.addEventListener("focus", onStoreChange);
+  document.addEventListener("visibilitychange", onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener("auth-change", onStoreChange);
+    window.removeEventListener("focus", onStoreChange);
+    document.removeEventListener("visibilitychange", onStoreChange);
+  };
+}
+
+export default function Header() {
+  const pathname = usePathname();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const isLoggedIn = useSyncExternalStore(
+    subscribeAuth,
+    getAuthSnapshot,
+    getServerAuthSnapshot
+  );
+
+  // Re-sync auth UI on client-side route transitions (e.g. router.push("/") after login)
   useEffect(() => {
-    // Check authentication status
-    const token = localStorage.getItem('token');
-    const userId = localStorage.getItem('user_id');
-    if (token || userId) {
-      setIsLoggedIn(true);
-    }
-  }, []);
+    window.dispatchEvent(new Event("auth-change"));
+  }, [pathname]);
 
   // Close menu on resize to desktop
   useEffect(() => {
@@ -71,7 +100,8 @@ export default function Header() {
               onClick={() => {
                 localStorage.removeItem('token');
                 localStorage.removeItem('user_id');
-                setIsLoggedIn(false);
+                localStorage.removeItem('user_name');
+                window.dispatchEvent(new Event('auth-change'));
                 window.location.href = '/';
               }}
             >
