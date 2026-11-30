@@ -18,7 +18,13 @@ const VideoCallRoom = dynamic(() => import("../../../components/VideoCallRoom"),
 type CallGate =
   | { status: "checking" }
   | { status: "blocked"; title: string; message: string; canRetry?: boolean }
-  | { status: "ready"; channelName: string; expectedChannel: string };
+  | {
+      status: "ready";
+      channelName: string;
+      expectedChannel: string;
+      remoteRole: "Astrologer" | "Client";
+      remoteName: string;
+    };
 
 export default function CallPage({ params }: { params: Promise<{ bookingId: string }> }) {
   const { bookingId } = use(params);
@@ -33,7 +39,12 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
 
     const resolve = async () => {
       // ---- 1. Load the booking and enforce the scheduled slot ----------------
-      let booking: Record<string, any> | null = null;
+      let booking: {
+        astrologer?: number | null;
+        user?: number | null;
+        user_details?: { first_name?: string | null; last_name?: string | null } | null;
+        astrologer_details?: { name?: string | null } | null;
+      } | null = null;
 
       try {
         const res = await fetch(`${API_BASE}/api/bookings/${encodeURIComponent(bookingId)}/`, {
@@ -140,6 +151,29 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
       }
 
       if (!cancelled) {
+        const loggedInUserId =
+          typeof window !== "undefined" ? Number(localStorage.getItem("user_id")) : NaN;
+        const bookingUserId = Number(booking.user);
+        const isCurrentUserAstrologer =
+          Number.isInteger(loggedInUserId) &&
+          loggedInUserId > 0 &&
+          Number.isInteger(bookingUserId) &&
+          bookingUserId > 0 &&
+          loggedInUserId !== bookingUserId;
+
+        const clientName = [
+          booking.user_details?.first_name || "",
+          booking.user_details?.last_name || "",
+        ]
+          .join(" ")
+          .trim();
+        const astrologerName = String(booking.astrologer_details?.name || "").trim();
+
+        const remoteRole: "Astrologer" | "Client" = isCurrentUserAstrologer ? "Client" : "Astrologer";
+        const remoteName = isCurrentUserAstrologer
+          ? clientName || "Client"
+          : astrologerName || "Astrologer";
+
         setGate({
           status: "ready",
           channelName,
@@ -147,6 +181,8 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
           // else means the booking has more than one video session on the
           // server - surface it rather than leave both sides waiting.
           expectedChannel: `call_${bookingId}`,
+          remoteRole,
+          remoteName,
         });
       }
     };
@@ -226,7 +262,12 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
         The channel comes from the backend's video session so the customer and
         the astrologer land in the exact same private room.
       */}
-      <VideoCallRoom channelName={gate.channelName} appId={appId} />
+      <VideoCallRoom
+        channelName={gate.channelName}
+        appId={appId}
+        remoteRole={gate.remoteRole}
+        remoteName={gate.remoteName}
+      />
     </div>
   );
 }
