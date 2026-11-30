@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { X, Calendar as CalendarIcon, Clock, CheckCircle2 } from "lucide-react";
 
 interface BookingModalProps {
@@ -69,7 +70,6 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
   const [loading, setLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
-  const [confirmedBookingRef, setConfirmedBookingRef] = useState<string>("");
 
   const isBookingWithoutPayment =
     (process.env.NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT || "").trim().toLowerCase() === "true";
@@ -123,7 +123,6 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     } else {
       // Reset success state so re-opening the modal starts fresh
       setBookingSuccess(false);
-      setConfirmedBookingRef("");
       setFormError(null);
     }
     // astrologerId matters: the slots URL is per astrologer.
@@ -365,7 +364,6 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       ) => {
         // Fetch booking details if needed and trigger WhatsApp + Email notifications.
         // Notification failure must never corrupt or block an already created/confirmed booking.
-        let resolvedRef = createdBookingRef || createdBookingId;
         try {
           let latestBooking: Record<string, any> | null =
             verifiedBooking || (createdBookingRecord as Record<string, any> | null);
@@ -404,7 +402,6 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               bookingData?.booking_reference ||
               createdBookingId
           );
-          resolvedRef = bookingReference;
 
           const customerEmail =
             latestBooking?.user_details?.email ||
@@ -468,15 +465,13 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         } catch (notifyErr) {
           console.error("Failed to send booking notifications:", notifyErr);
         }
-        return resolvedRef;
       };
 
       // Temporary payment-bypass mode (controlled by NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT=true):
       // Skip Razorpay order/checkout/verification, keep Django status as unpaid "pending"
       // with no fake payment_id, and trigger the booking notification flow directly.
       if (isBookingWithoutPayment) {
-        const finalRef = await sendBookingCreatedNotifications(null, "", true);
-        setConfirmedBookingRef(finalRef);
+        await sendBookingCreatedNotifications(null, "", true);
         setBookingLoading(false);
         setBookingSuccess(true);
         return;
@@ -611,12 +606,11 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
           }
 
           // Step 3: Fetch confirmed booking details and send WhatsApp + Email confirmation
-          const finalRef = await sendBookingCreatedNotifications(
+          await sendBookingCreatedNotifications(
             verifiedBooking,
             String(response?.razorpay_payment_id || ""),
             false
           );
-          setConfirmedBookingRef(finalRef);
           setBookingLoading(false);
           setBookingSuccess(true);
         },
@@ -692,37 +686,55 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         {bookingSuccess ? (
           <div style={{ padding: '60px 40px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', minHeight: '400px', flex: 1 }}>
             <CheckCircle2 size={80} color="#8ba145" style={{ marginBottom: '24px' }} />
-            <h2 style={{ fontSize: '28px', color: '#222', marginBottom: '16px' }}>Booking Successful!</h2>
-            {confirmedBookingRef && (
-              <p style={{ color: '#444', fontSize: '14px', fontWeight: 600, marginBottom: '12px' }}>
-                Booking Reference: {confirmedBookingRef}
-              </p>
-            )}
-            <p style={{ color: '#666', fontSize: '16px', marginBottom: '32px', maxWidth: '400px', lineHeight: 1.6 }}>
+            <h2 style={{ fontSize: '28px', fontFamily: 'var(--font-playfair)', fontWeight: 700, color: '#222', marginBottom: '16px' }}>Booking Successful!</h2>
+            <p style={{ color: '#666', fontSize: '15px', marginBottom: '32px', maxWidth: '420px', lineHeight: 1.65 }}>
               Your consultation is booked{selectedSlotLabel ? ` for ${date} at ${selectedSlotLabel}` : ""}. Join it from your dashboard, starting 5 minutes before the scheduled time. Our team will contact you with the payment and confirmation details.
             </p>
-            <div style={{ display: 'flex', gap: '16px' }}>
-              <button
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <Link
+                href="/dashboard"
                 onClick={() => {
                   setBookingSuccess(false);
-                  setConfirmedBookingRef("");
                   onClose();
                 }}
                 style={{
-                  padding: "14px 32px",
+                  padding: "12px 24px",
                   backgroundColor: "#f5f5f5",
-                  color: "#333",
-                  borderRadius: "12px",
-                  fontSize: "16px",
+                  color: "#222",
+                  borderRadius: "10px",
+                  fontSize: "14px",
                   fontWeight: 600,
+                  border: "1px solid #d4d4d4",
+                  cursor: "pointer",
+                  textDecoration: "none",
+                  transition: "background-color 0.2s"
+                }}
+                onMouseOver={(e) => e.currentTarget.style.backgroundColor = "#eaeaea"}
+                onMouseOut={(e) => e.currentTarget.style.backgroundColor = "#f5f5f5"}
+              >
+                View in Dashboard
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setBookingSuccess(false);
+                  onClose();
+                }}
+                style={{
+                  padding: "12px 22px",
+                  backgroundColor: "#f3f4f6",
+                  color: "#555",
+                  borderRadius: "10px",
+                  fontSize: "14px",
+                  fontWeight: 500,
                   border: "none",
                   cursor: "pointer",
                   transition: "background-color 0.2s"
                 }}
-                onMouseOver={(e) => e.currentTarget.style.backgroundColor = "#e5e5e5"}
-                onMouseOut={(e) => e.currentTarget.style.backgroundColor = "#f5f5f5"}
+                onMouseOver={(e) => e.currentTarget.style.backgroundColor = "#e5e7eb"}
+                onMouseOut={(e) => e.currentTarget.style.backgroundColor = "#f3f4f6"}
               >
-                Done
+                Close
               </button>
             </div>
           </div>
