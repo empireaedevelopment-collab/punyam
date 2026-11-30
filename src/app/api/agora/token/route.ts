@@ -17,22 +17,21 @@ import { RtcTokenBuilder, RtcRole } from "agora-token";
 // Comfortably longer than a session: 30 min call + a paid 30 min extension + slack.
 const TOKEN_TTL_SECONDS = 3 * 60 * 60;
 
-const APP_ID = process.env.AGORA_APP_ID || process.env.NEXT_PUBLIC_AGORA_APP_ID || "";
-const APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE || "";
-const UPSTREAM_URL =
-  process.env.AGORA_TOKEN_UPSTREAM_URL || "https://punyam.pythonanywhere.com/api/video/agora-token/";
-
 const MAX_UID = 4294967295; // Agora uids are unsigned 32-bit
 // Channel names are limited to 64 bytes from Agora's documented character set.
 const CHANNEL_NAME_RE = /^[a-zA-Z0-9!#$%&()+\-:;<=.>?@[\]^_{|}~, ]{1,64}$/;
 
 type UpstreamResult =
-  | { token: string }
+  | { token: string; appId: string }
   | { error: string };
 
-async function fetchUpstreamToken(channelName: string, uid: number): Promise<UpstreamResult> {
+async function fetchUpstreamToken(
+  upstreamUrl: string,
+  channelName: string,
+  uid: number
+): Promise<UpstreamResult> {
   try {
-    const res = await fetch(UPSTREAM_URL, {
+    const res = await fetch(upstreamUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ channel_name: channelName, uid }),
@@ -49,8 +48,14 @@ async function fetchUpstreamToken(channelName: string, uid: number): Promise<Ups
     }
 
     const token = parsed.token;
+    const upstreamAppId =
+      typeof parsed.app_id === "string"
+        ? parsed.app_id.trim()
+        : typeof parsed.appId === "string"
+          ? parsed.appId.trim()
+          : "";
     if (typeof token === "string" && token.length > 0) {
-      return { token };
+      return { token, appId: upstreamAppId };
     }
 
     const upstreamMessage =
@@ -85,23 +90,18 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "uid must be an integer between 0 and 4294967295." }, { status: 400 });
   }
 
-  if (!APP_ID) {
-    return Response.json(
-      {
-        error: "Agora is not configured on the server.",
-        reason: "missing_app_id",
-        fix: "Set NEXT_PUBLIC_AGORA_APP_ID (or AGORA_APP_ID) in .env.local.",
-      },
-      { status: 503 }
-    );
-  }
+  const envAppId = (process.env.AGORA_APP_ID || process.env.NEXT_PUBLIC_AGORA_APP_ID || "").trim();
+  const envAppCertificate = (process.env.AGORA_APP_CERTIFICATE || "").trim();
+  const upstreamUrl =
+    (process.env.AGORA_TOKEN_UPSTREAM_URL || "").trim() ||
+    "https://punyam.pythonanywhere.com/api/video/agora-token/";
 
-  // Preferred path: mint the token ourselves.
-  if (APP_CERTIFICATE) {
+  // Preferred path: mint the token locally when both App ID and App Certificate are configured.
+  if (envAppId && envAppCertificate) {
     try {
       const token = RtcTokenBuilder.buildTokenWithUid(
-        APP_ID,
-        APP_CERTIFICATE,
+        envAppId,
+        envAppCertificate,
         channelName,
         uid,
         RtcRole.PUBLISHER,
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest) {
           token,
           uid,
           channelName,
-          appId: APP_ID,
+          appId: envAppId,
           expiresAt: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS,
           source: "local",
         },
@@ -134,11 +134,22 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Fallback: ask the Django backend.
-  const upstream = await fetchUpstreamToken(channelName, uid);
+  // Fallback: ask the Django backend (which also returns app_id alongside the token).
+  const upstream = await fetchUpstreamToken(upstreamUrl, channelName, uid);
   if ("token" in upstream) {
+    const resolvedAppId = envAppId || upstream.appId;
+    if (!resolvedAppId) {
+      return Response.json(
+        {
+          error: "Agora App ID is not configured on the server.",
+          reason: "missing_app_id",
+          fix: "Set NEXT_PUBLIC_AGORA_APP_ID (or AGORA_APP_ID) in your environment variables.",
+        },
+        { status: 503 }
+      );
+    }
     return Response.json(
-      { token: upstream.token, uid, channelName, appId: APP_ID, source: "upstream" },
+      { token: upstream.token, uid, channelName, appId: resolvedAppId, source: "upstream" },
       { headers: { "Cache-Control": "no-store" } }
     );
   }
@@ -147,11 +158,11 @@ export async function POST(request: NextRequest) {
   return Response.json(
     {
       error: "Could not get an Agora token, so the call cannot start.",
-      reason: "missing_app_certificate",
+      reason: envAppId ? "missing_app_certificate" : "missing_app_id",
       detail: upstream.error,
       fix:
-        "Add AGORA_APP_CERTIFICATE to .env.local (Agora Console > Project > Configure > " +
-        "Primary Certificate), or fix the token endpoint on the Django backend.",
+        "Add NEXT_PUBLIC_AGORA_APP_ID and AGORA_APP_CERTIFICATE to your environment variables, " +
+        "or ensure the Django token endpoint is reachable.",
     },
     { status: 503 }
   );

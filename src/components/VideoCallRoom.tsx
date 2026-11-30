@@ -26,7 +26,7 @@ const CALL_DURATION_SECONDS = 30 * 60;
 
 type TokenState =
   | { status: "loading" }
-  | { status: "ready"; token: string; uid: number }
+  | { status: "ready"; token: string; uid: number; appId: string }
   | { status: "error"; message: string; detail?: string; fix?: string };
 
 interface RemoteParticipant {
@@ -364,7 +364,19 @@ export default function VideoCallRoom({
 
         if (res.ok && typeof data.token === "string" && data.token.length > 0) {
           const uid = typeof data.uid === "number" ? data.uid : 0;
-          setTokenState({ status: "ready", token: data.token, uid });
+          const resolvedAppId =
+            (typeof data.appId === "string" && data.appId.trim()) ||
+            (typeof data.app_id === "string" && data.app_id.trim()) ||
+            appId.trim();
+          if (!resolvedAppId) {
+            setTokenState({
+              status: "error",
+              message: "Agora App ID is missing for this call.",
+              fix: "Set NEXT_PUBLIC_AGORA_APP_ID in your environment variables or configure it on the backend.",
+            });
+            return;
+          }
+          setTokenState({ status: "ready", token: data.token, uid, appId: resolvedAppId });
           return;
         }
 
@@ -391,7 +403,7 @@ export default function VideoCallRoom({
       cancelled = true;
       controller.abort();
     };
-  }, [channelName, tokenAttempt]);
+  }, [channelName, tokenAttempt, appId]);
 
   // Helper to publish any ready, enabled local tracks that aren't published yet
   const publishPendingTracks = useCallback(async (client: IAgoraRTCClient) => {
@@ -412,9 +424,10 @@ export default function VideoCallRoom({
   // Join the Agora channel once the user clicks "Join Consultation" and token is ready
   const tokenValue = tokenState.status === "ready" ? tokenState.token : null;
   const tokenUid = tokenState.status === "ready" ? tokenState.uid : 0;
+  const tokenAppId = tokenState.status === "ready" ? tokenState.appId : appId.trim();
 
   useEffect(() => {
-    if (!hasEntered || !tokenValue) return;
+    if (!hasEntered || !tokenValue || !tokenAppId) return;
 
     let cancelled = false;
     const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
@@ -487,7 +500,7 @@ export default function VideoCallRoom({
     const connect = async () => {
       try {
         setJoinError(null);
-        await client.join(appId, channelName, tokenValue, tokenUid);
+        await client.join(tokenAppId, channelName, tokenValue, tokenUid);
         if (cancelled) {
           await client.leave();
           return;
@@ -527,7 +540,7 @@ export default function VideoCallRoom({
       }
       void client.leave().catch(() => {});
     };
-  }, [hasEntered, tokenValue, tokenUid, appId, channelName, publishPendingTracks]);
+  }, [hasEntered, tokenValue, tokenUid, tokenAppId, channelName, publishPendingTracks]);
 
   // If local tracks finish creating or are retried AFTER we already joined, publish them immediately
   useEffect(() => {

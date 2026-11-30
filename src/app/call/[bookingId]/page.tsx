@@ -29,7 +29,8 @@ type CallGate =
 export default function CallPage({ params }: { params: Promise<{ bookingId: string }> }) {
   const { bookingId } = use(params);
 
-  const appId = process.env.NEXT_PUBLIC_AGORA_APP_ID;
+  const rawAppId = (process.env.NEXT_PUBLIC_AGORA_APP_ID || "").trim();
+  const appId = rawAppId === "your_agora_app_id_here" ? "" : rawAppId;
 
   const [gate, setGate] = React.useState<CallGate>({ status: "checking" });
 
@@ -194,17 +195,6 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
       controller.abort();
     };
   }, [bookingId]);
-
-  if (!appId || appId === "your_agora_app_id_here") {
-    return (
-      <div className="container section-padding text-center" style={{ marginTop: '80px', minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-        <h2 style={{ color: '#ff4444', marginBottom: '16px' }}>Video Call Setup Incomplete</h2>
-        <p style={{ color: 'var(--text-muted)' }}>
-          Please add your <strong>NEXT_PUBLIC_AGORA_APP_ID</strong> to your <code>.env.local</code> file to enable live video consultations.
-        </p>
-      </div>
-    );
-  }
 
   if (gate.status === "checking") {
     return (
