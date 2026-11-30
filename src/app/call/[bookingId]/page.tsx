@@ -2,7 +2,9 @@
 import React, { use } from "react";
 import dynamic from "next/dynamic";
 
-const API_BASE = "https://punyam.pythonanywhere.com";
+// Route through our same-origin Next.js backend proxy so browser requests
+// never hit cross-origin (CORS) blocks on punyam.pythonanywhere.com.
+const API_PROXY_BASE = "/api/backend";
 
 // Dynamically import the VideoCallRoom component to disable SSR completely
 // This is critical because Agora SDK relies heavily on browser-only APIs (window, navigator)
@@ -39,16 +41,23 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
     let cancelled = false;
 
     const resolve = async () => {
+      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      const authHeaders: Record<string, string> = {};
+      if (token && token !== "undefined" && token !== "null") {
+        authHeaders["Authorization"] = `Bearer ${token}`;
+      }
+
       // ---- 1. Load the booking and enforce the scheduled slot ----------------
       let booking: {
         astrologer?: number | null;
         user?: number | null;
-        user_details?: { first_name?: string | null; last_name?: string | null } | null;
-        astrologer_details?: { name?: string | null } | null;
+        user_details?: { id?: number | null; first_name?: string | null; last_name?: string | null } | null;
+        astrologer_details?: { id?: number | null; name?: string | null } | null;
       } | null = null;
 
       try {
-        const res = await fetch(`${API_BASE}/api/bookings/${encodeURIComponent(bookingId)}/`, {
+        const res = await fetch(`${API_PROXY_BASE}/bookings/${encodeURIComponent(bookingId)}/`, {
+          headers: authHeaders,
           signal: controller.signal,
         });
 
@@ -76,7 +85,10 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
 
       // Without the booking we cannot ask the backend for a room - it needs the
       // astrologer and user ids - so there is nothing safe to join.
-      if (!booking || booking.astrologer == null || booking.user == null) {
+      const resolvedAstrologerId = booking?.astrologer ?? booking?.astrologer_details?.id ?? null;
+      const resolvedUserId = booking?.user ?? booking?.user_details?.id ?? null;
+
+      if (!booking || resolvedAstrologerId == null || resolvedUserId == null) {
         if (!cancelled) {
           setGate({
             status: "blocked",
@@ -99,12 +111,12 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
       let channelName: string | null = null;
 
       try {
-        const res = await fetch(`${API_BASE}/api/video/initiate/`, {
+        const res = await fetch(`${API_PROXY_BASE}/video/initiate/`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHeaders },
           body: JSON.stringify({
-            astrologer_id: booking.astrologer,
-            user_id: booking.user,
+            astrologer_id: resolvedAstrologerId,
+            user_id: resolvedUserId,
             booking_id: bookingId,
           }),
           signal: controller.signal,
@@ -154,7 +166,7 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
       if (!cancelled) {
         const loggedInUserId =
           typeof window !== "undefined" ? Number(localStorage.getItem("user_id")) : NaN;
-        const bookingUserId = Number(booking.user);
+        const bookingUserId = Number(resolvedUserId);
         const isCurrentUserAstrologer =
           Number.isInteger(loggedInUserId) &&
           loggedInUserId > 0 &&
