@@ -40,17 +40,14 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           <h1 style={{ fontSize: "clamp(26px, 7vw, 36px)", fontFamily: "var(--font-playfair)", margin: "16px 0", color: "var(--text-main)" }}>
             {product.title.rendered}
           </h1>
-          <p style={{ fontSize: "28px", color: "var(--primary-color)", fontWeight: "600", marginBottom: "24px" }}>
-            {product.price}
-          </p>
-          
-          <div style={{ width: "100%", height: "1px", backgroundColor: "var(--border-color)", margin: "24px 0" }}></div>
-          
-          <p style={{ color: "var(--text-muted)", lineHeight: "1.8", marginBottom: "32px", fontSize: "15px" }}>
-            {product.description}
-          </p>
-          
-          <AddToCartButton product={product} />
+          <AddToCartButton
+            product={product}
+            showPrice
+            priceFontSize="28px"
+            priceMarginBottom="24px"
+            dividerMargin="24px 0"
+            descriptionBeforeControls={product.description}
+          />
           
           <div style={{ backgroundColor: "var(--bg-color)", padding: "24px", borderRadius: "8px", fontSize: "13px", color: "var(--text-muted)" }}>
             <p style={{ marginBottom: "8px" }}><strong>🚚 Fast Delivery:</strong> Ships within 24-48 hours across India.</p>

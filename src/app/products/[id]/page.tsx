@@ -100,21 +100,25 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           <h1 style={{ fontSize: "2.5rem", fontFamily: "var(--font-playfair)", margin: "0 0 1rem 0", color: "var(--text-main)", lineHeight: "1.2" }}>
             {product.name}
           </h1>
-          <p style={{ fontSize: "2rem", color: "var(--primary-color)", fontWeight: "600", marginBottom: "2rem" }}>
-            ₹{parseFloat(product.price).toLocaleString()}
-          </p>
-          
-          <div style={{ width: "100%", height: "1px", backgroundColor: "var(--border-color)", margin: "2rem 0" }}></div>
-          
-          <div style={{ marginBottom: "2.5rem" }}>
-            {inStock ? (
-              <AddToCartButton product={cartProduct} />
-            ) : (
-               <button disabled style={{ width: "100%", padding: "16px", backgroundColor: "#e0e0e0", color: "#888", border: "none", borderRadius: "8px", fontSize: "16px", fontWeight: "600", cursor: "not-allowed" }}>
-                 CURRENTLY UNAVAILABLE
-               </button>
-            )}
-          </div>
+          {inStock ? (
+            <div style={{ marginBottom: "2.5rem" }}>
+              <AddToCartButton product={cartProduct} showPrice />
+            </div>
+          ) : (
+            <>
+              <p style={{ fontSize: "2rem", color: "var(--primary-color)", fontWeight: "600", marginBottom: "2rem" }}>
+                ₹{parseFloat(product.price).toLocaleString()}
+              </p>
+              
+              <div style={{ width: "100%", height: "1px", backgroundColor: "var(--border-color)", margin: "2rem 0" }}></div>
+              
+              <div style={{ marginBottom: "2.5rem" }}>
+                 <button disabled style={{ width: "100%", padding: "16px", backgroundColor: "#e0e0e0", color: "#888", border: "none", borderRadius: "8px", fontSize: "16px", fontWeight: "600", cursor: "not-allowed" }}>
+                   CURRENTLY UNAVAILABLE
+                 </button>
+              </div>
+            </>
+          )}
           
           <div 
             style={{ color: "var(--text-muted)", lineHeight: "1.8", marginBottom: "2.5rem", fontSize: "1rem" }}
