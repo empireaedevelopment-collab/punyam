@@ -3,6 +3,7 @@
 import { LayoutDashboard, FileText, Calendar as CalendarIcon, LogOut, Video } from "lucide-react";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useCart } from "../../context/CartContext";
 
 type Booking = {
   id: string;
@@ -57,6 +58,7 @@ function formatCountdown(ms: number): string {
 }
 
 export default function DashboardPage() {
+  const { clearCart } = useCart();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState<string>("");
@@ -104,9 +106,11 @@ export default function DashboardPage() {
   }, []);
 
   const handleLogout = () => {
+    clearCart();
     localStorage.removeItem("token");
     localStorage.removeItem("user_id");
     localStorage.removeItem("user_name");
+    window.dispatchEvent(new Event("auth-change"));
     window.location.href = "/";
   };
 

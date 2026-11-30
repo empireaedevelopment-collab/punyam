@@ -70,7 +70,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
   const cartProduct = {
       id: product.id,
       title: { rendered: product.name },
-      price: product.price,
+      price: product.price || product.sale_price || product.regular_price || "0",
       image: productImage
   };
 

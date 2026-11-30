@@ -1,4 +1,63 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function ContactPage() {
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+
+    const trimmedFirst = firstName.trim();
+    const trimmedLast = lastName.trim();
+    const trimmedEmail = email.trim();
+    const trimmedMessage = message.trim();
+
+    if (!trimmedFirst) {
+      setSuccessMessage("");
+      setErrorMessage("Please enter your first name.");
+      return;
+    }
+    if (!trimmedLast) {
+      setSuccessMessage("");
+      setErrorMessage("Please enter your last name.");
+      return;
+    }
+    if (!trimmedEmail) {
+      setSuccessMessage("");
+      setErrorMessage("Please enter your email address.");
+      return;
+    }
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      setSuccessMessage("");
+      setErrorMessage("Please enter a valid email address.");
+      return;
+    }
+    if (!trimmedMessage) {
+      setSuccessMessage("");
+      setErrorMessage("Please enter your message.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMessage("");
+    setSuccessMessage("Message submitted successfully! Thank you for contacting us.");
+    setFirstName("");
+    setLastName("");
+    setEmail("");
+    setMessage("");
+    setIsSubmitting(false);
+  };
+
   return (
     <div className="container section-padding" style={{ marginTop: "80px", minHeight: "70vh" }}>
       <div className="text-center" style={{ marginBottom: "60px" }}>
@@ -15,27 +74,109 @@ export default function ContactPage() {
         {/* Contact Form */}
         <div className="product-details-card">
           <h3 style={{ fontSize: "24px", fontFamily: "var(--font-playfair)", marginBottom: "24px" }}>Send us a Message</h3>
-          <form>
+          <form onSubmit={handleSubmit} noValidate>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "16px" }}>
               <div>
-                <label style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>First Name *</label>
-                <input type="text" required style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd" }} />
+                <label htmlFor="contact-first-name" style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>First Name *</label>
+                <input
+                  id="contact-first-name"
+                  type="text"
+                  required
+                  value={firstName}
+                  onChange={(e) => {
+                    setFirstName(e.target.value);
+                    if (errorMessage) setErrorMessage("");
+                    if (successMessage) setSuccessMessage("");
+                  }}
+                  style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd" }}
+                />
               </div>
               <div>
-                <label style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>Last Name *</label>
-                <input type="text" required style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd" }} />
+                <label htmlFor="contact-last-name" style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>Last Name *</label>
+                <input
+                  id="contact-last-name"
+                  type="text"
+                  required
+                  value={lastName}
+                  onChange={(e) => {
+                    setLastName(e.target.value);
+                    if (errorMessage) setErrorMessage("");
+                    if (successMessage) setSuccessMessage("");
+                  }}
+                  style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd" }}
+                />
               </div>
             </div>
             <div style={{ marginBottom: "16px" }}>
-              <label style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>Email Address *</label>
-              <input type="email" required style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd" }} />
+              <label htmlFor="contact-email" style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>Email Address *</label>
+              <input
+                id="contact-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorMessage) setErrorMessage("");
+                  if (successMessage) setSuccessMessage("");
+                }}
+                style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd" }}
+              />
             </div>
             <div style={{ marginBottom: "24px" }}>
-              <label style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>Your Message *</label>
-              <textarea required rows={5} style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd", resize: "vertical" }}></textarea>
+              <label htmlFor="contact-message" style={{ display: "block", fontSize: "13px", marginBottom: "8px", color: "var(--text-main)", fontWeight: "500" }}>Your Message *</label>
+              <textarea
+                id="contact-message"
+                required
+                rows={5}
+                value={message}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  if (errorMessage) setErrorMessage("");
+                  if (successMessage) setSuccessMessage("");
+                }}
+                style={{ width: "100%", padding: "14px", border: "1px solid var(--border-color)", borderRadius: "6px", backgroundColor: "#fdfdfd", resize: "vertical" }}
+              ></textarea>
             </div>
-            <button type="submit" className="btn btn-primary" style={{ width: "100%", padding: "16px", fontSize: "15px", fontWeight: "600" }}>
-              SEND MESSAGE
+            {errorMessage && (
+              <div
+                role="alert"
+                style={{
+                  marginBottom: "16px",
+                  padding: "12px 14px",
+                  borderRadius: "6px",
+                  border: "1px solid #fecaca",
+                  backgroundColor: "#fef2f2",
+                  color: "#b42318",
+                  fontSize: "14px",
+                }}
+              >
+                {errorMessage}
+              </div>
+            )}
+            {successMessage && (
+              <div
+                role="status"
+                style={{
+                  marginBottom: "16px",
+                  padding: "12px 14px",
+                  borderRadius: "6px",
+                  border: "1px solid #bbf7d0",
+                  backgroundColor: "#f0fdf4",
+                  color: "#166534",
+                  fontSize: "14px",
+                  fontWeight: "500",
+                }}
+              >
+                {successMessage}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="btn btn-primary"
+              style={{ width: "100%", padding: "16px", fontSize: "15px", fontWeight: "600", opacity: isSubmitting ? 0.7 : 1 }}
+            >
+              {isSubmitting ? "SENDING..." : "SEND MESSAGE"}
             </button>
           </form>
         </div>

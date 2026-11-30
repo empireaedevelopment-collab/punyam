@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState, useEffect, useSyncExternalStore } from "react";
 import { Search, User, Menu, X } from "lucide-react";
 import CartIcon from "./CartIcon";
+import { useCart } from "../context/CartContext";
 import styles from "./components.module.css";
 
 function getAuthSnapshot(): boolean {
@@ -36,6 +37,7 @@ function subscribeAuth(onStoreChange: () => void): () => void {
 
 export default function Header() {
   const pathname = usePathname();
+  const { clearCart } = useCart();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const isLoggedIn = useSyncExternalStore(
     subscribeAuth,
@@ -90,7 +92,9 @@ export default function Header() {
 
         <div className={styles.actions}>
           <div className={styles.headerIcons}>
-            <button className={styles.desktopOnly} aria-label="Search"><Search size={20} /></button>
+            {pathname !== "/" && (
+              <button className={styles.desktopOnly} aria-label="Search"><Search size={20} /></button>
+            )}
             <Link href={isLoggedIn ? "/dashboard" : "/login"} className={styles.desktopOnly} aria-label="Account" style={{ color: 'inherit' }}><User size={20} /></Link>
             <CartIcon />
           </div>
@@ -98,6 +102,7 @@ export default function Header() {
             <button 
               className={`btn btn-primary ${styles.authBtn}`}
               onClick={() => {
+                clearCart();
                 localStorage.removeItem('token');
                 localStorage.removeItem('user_id');
                 localStorage.removeItem('user_name');

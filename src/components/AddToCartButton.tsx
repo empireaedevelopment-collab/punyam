@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useCart } from "../context/CartContext";
+import { useCart, parseCartPrice } from "../context/CartContext";
 import { useRouter } from "next/navigation";
 
 export default function AddToCartButton({ product }: { product: any }) {
@@ -8,8 +8,10 @@ export default function AddToCartButton({ product }: { product: any }) {
   const { addToCart } = useCart();
   const router = useRouter();
 
-  // Parse price like "₹1,499" into number 1499
-  const numericPrice = Number(product.price.replace(/[^0-9.-]+/g,""));
+  // Safely parse selling price (supports "₹1,499", "1499", numbers, sale_price, regular_price)
+  const numericPrice = parseCartPrice(
+    product?.price || product?.sale_price || product?.regular_price || 0
+  );
 
   const [isAdded, setIsAdded] = useState(false);
 

@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import { Filter, Search, ChevronDown, ShoppingBag } from "lucide-react";
-import { useCart } from "../context/CartContext";
+import { useCart, parseCartPrice } from "../context/CartContext";
 import styles from "./ProductListClient.module.css";
 
 const MOCK_PRODUCTS: any[] = [];
@@ -22,9 +22,9 @@ export default function ProductListClient({ initialProducts, categories }: { ini
   // Use real products if available, else empty array
   const productsToUse = initialProducts && initialProducts.length > 0 
     ? initialProducts.map(p => ({
-        id: p.id,
+        id: String(p.id),
         name: p.name,
-        price: parseFloat(p.price || p.regular_price || "0"),
+        price: parseCartPrice(p.price || p.sale_price || p.regular_price || 0),
         category: p.categories?.[0]?.slug || "uncategorized",
         image: p.images?.[0]?.src || "https://images.unsplash.com/photo-1605335949573-3e1150c95094?auto=format&fit=crop&q=80",
         inStock: p.stock_status === "instock",
