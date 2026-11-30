@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect, useSyncExternalStore } from "react";
-import { Search, User, Menu, X } from "lucide-react";
+import { User, Menu, X } from "lucide-react";
 import CartIcon from "./CartIcon";
 import { useCart } from "../context/CartContext";
 import styles from "./components.module.css";
@@ -92,9 +92,6 @@ export default function Header() {
 
         <div className={styles.actions}>
           <div className={styles.headerIcons}>
-            {pathname !== "/" && (
-              <button className={styles.desktopOnly} aria-label="Search"><Search size={20} /></button>
-            )}
             <Link href={isLoggedIn ? "/dashboard" : "/login"} className={styles.desktopOnly} aria-label="Account" style={{ color: 'inherit' }}><User size={20} /></Link>
             <CartIcon />
           </div>
