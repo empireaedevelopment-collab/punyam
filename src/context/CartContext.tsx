@@ -16,12 +16,20 @@ type CartContextType = {
   removeFromCart: (id: string) => void;
   updateQuantity: (id: string, quantity: number) => void;
   clearCart: () => void;
+  clearActiveCartOnLogout: () => void;
   cartCount: number;
   cartTotal: number;
 };
 
 export const CART_STORAGE_KEY = 'punyam_cart';
 export const CART_OWNER_KEY = 'punyam_cart_owner';
+
+export function getCartStorageKey(owner: string): string {
+  if (owner && owner !== 'guest') {
+    return `${CART_STORAGE_KEY}_${owner}`;
+  }
+  return CART_STORAGE_KEY;
+}
 
 export function roundCurrency(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -135,30 +143,58 @@ function getCurrentAuthOwner(): string {
   return 'guest';
 }
 
-export function clearCartStorage(): void {
+export function clearCartStorage(owner?: string): void {
   if (typeof window === 'undefined') return;
-  try {
-    localStorage.removeItem(CART_STORAGE_KEY);
-    localStorage.removeItem(CART_OWNER_KEY);
-  } catch {
-    // Ignore storage errors
+  const keysToRemove = new Set<string>([CART_STORAGE_KEY, CART_OWNER_KEY]);
+  if (owner && owner !== 'guest') {
+    keysToRemove.add(getCartStorageKey(owner));
   }
+  for (const key of keysToRemove) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function clearGuestCartStorage(): void {
+  clearCartStorage('guest');
+}
+
+export function readCartItemsForOwner(owner: string): CartItem[] {
+  if (typeof window === 'undefined') return [];
   try {
-    sessionStorage.removeItem(CART_STORAGE_KEY);
-    sessionStorage.removeItem(CART_OWNER_KEY);
+    const key = getCartStorageKey(owner);
+    const saved = localStorage.getItem(key);
+    if (!saved) return [];
+    return normalizeCartItems(JSON.parse(saved));
   } catch {
-    // Ignore storage errors
+    return [];
   }
 }
 
 function persistCartItems(items: CartItem[], owner: string): void {
   if (typeof window === 'undefined') return;
+  const key = getCartStorageKey(owner);
   if (items.length === 0) {
-    clearCartStorage();
+    try {
+      localStorage.removeItem(key);
+      if (owner === 'guest') {
+        localStorage.removeItem(CART_OWNER_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
     return;
   }
   try {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(key, JSON.stringify(items));
     localStorage.setItem(CART_OWNER_KEY, owner);
   } catch {
     // Ignore storage quota/access errors
@@ -170,10 +206,10 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [items, setItems] = useState<CartItem[]>([]);
-  const ownerRef = useRef<string>('');
+  const ownerRef = useRef<string>('guest');
   const hydratedRef = useRef<boolean>(false);
 
-  // Hydrate safely from localStorage on mount without overwriting persisted data
+  // Hydrate safely from the active user's own cart key on mount
   useEffect(() => {
     let cancelled = false;
 
@@ -183,23 +219,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       ownerRef.current = currentOwner;
 
       try {
+        // Never leak another user's legacy shared cart into a logged-in or logged-out session
         const storedOwner = localStorage.getItem(CART_OWNER_KEY) || '';
-        const saved = localStorage.getItem(CART_STORAGE_KEY);
-        // Clear any cart belonging to a different user, logged-out session, or legacy unowned storage on login
-        if (saved && storedOwner !== currentOwner) {
-          clearCartStorage();
-          setItems([]);
-          hydratedRef.current = true;
-          return;
+        if (currentOwner === 'guest' && storedOwner && storedOwner !== 'guest') {
+          clearGuestCartStorage();
         }
 
-        if (saved) {
-          const parsed = normalizeCartItems(JSON.parse(saved));
-          setItems(parsed);
-          persistCartItems(parsed, currentOwner);
+        const loaded = readCartItemsForOwner(currentOwner);
+        setItems(loaded);
+        if (loaded.length > 0) {
+          persistCartItems(loaded, currentOwner);
         }
       } catch {
-        clearCartStorage();
         setItems([]);
       } finally {
         hydratedRef.current = true;
@@ -211,37 +242,35 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Clear cart immediately if the active user logs out or switches accounts
+  // Switch active cart immediately on login, logout, or account switch:
+  // - On logout -> active cart becomes empty (user's own saved cart stays stored for when THEY log back in)
+  // - On login as same user -> restores THAT user's saved cart
+  // - On login as another user -> loads THAT user's cart (empty if none), never previous user's cart
   useEffect(() => {
     const syncAuthCart = () => {
       if (!hydratedRef.current) return;
       const nextOwner = getCurrentAuthOwner();
       const prevOwner = ownerRef.current;
-      let storedOwner = '';
-      let hasSavedCart = false;
-      try {
-        storedOwner = localStorage.getItem(CART_OWNER_KEY) || '';
-        hasSavedCart = Boolean(localStorage.getItem(CART_STORAGE_KEY));
-      } catch {
-        storedOwner = '';
-        hasSavedCart = false;
-      }
 
-      const loggedOutOrSwitched =
-        (Boolean(prevOwner) && nextOwner !== prevOwner) ||
-        (hasSavedCart && storedOwner !== nextOwner);
+      if (nextOwner === prevOwner) return;
 
       ownerRef.current = nextOwner;
 
-      if (loggedOutOrSwitched) {
-        clearCartStorage();
+      if (nextOwner === 'guest') {
+        clearGuestCartStorage();
         setItems([]);
+        return;
       }
+
+      const nextUserItems = readCartItemsForOwner(nextOwner);
+      setItems(nextUserItems);
     };
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === CART_STORAGE_KEY && !e.newValue) {
-        setItems([]);
+      const currentOwner = getCurrentAuthOwner();
+      const activeKey = getCartStorageKey(currentOwner);
+      if (e.key === activeKey) {
+        setItems(readCartItemsForOwner(currentOwner));
         return;
       }
       if (e.key === 'token' || e.key === 'user_id' || e.key === CART_OWNER_KEY) {
@@ -326,8 +355,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearCart = useCallback(() => {
-    // Clear browser storage synchronously so immediate redirects never preserve old cart data
-    clearCartStorage();
+    // Permanently clear the active user's cart (e.g., after checkout completion)
+    const currentOwner = getCurrentAuthOwner();
+    clearCartStorage(currentOwner);
+    ownerRef.current = currentOwner;
+    hydratedRef.current = true;
+    setItems([]);
+  }, []);
+
+  const clearActiveCartOnLogout = useCallback(() => {
+    // Clear active in-memory & guest/shared cart synchronously on logout while preserving
+    // the logged-out user's own per-user cart so it restores when THEY log back in.
+    clearGuestCartStorage();
     ownerRef.current = 'guest';
     hydratedRef.current = true;
     setItems([]);
@@ -336,7 +375,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const { cartCount, subtotal: cartTotal } = calculateCartTotals(items);
 
   return (
-    <CartContext.Provider value={{ items, addToCart, removeFromCart, updateQuantity, clearCart, cartCount, cartTotal }}>
+    <CartContext.Provider
+      value={{
+        items,
+        addToCart,
+        removeFromCart,
+        updateQuantity,
+        clearCart,
+        clearActiveCartOnLogout,
+        cartCount,
+        cartTotal,
+      }}
+    >
       {children}
     </CartContext.Provider>
   );

@@ -58,7 +58,7 @@ function formatCountdown(ms: number): string {
 }
 
 export default function DashboardPage() {
-  const { clearCart } = useCart();
+  const { clearActiveCartOnLogout } = useCart();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState<string>("");
@@ -106,7 +106,7 @@ export default function DashboardPage() {
   }, []);
 
   const handleLogout = () => {
-    clearCart();
+    clearActiveCartOnLogout();
     localStorage.removeItem("token");
     localStorage.removeItem("user_id");
     localStorage.removeItem("user_name");

@@ -37,7 +37,7 @@ function subscribeAuth(onStoreChange: () => void): () => void {
 
 export default function Header() {
   const pathname = usePathname();
-  const { clearCart } = useCart();
+  const { clearActiveCartOnLogout } = useCart();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const isLoggedIn = useSyncExternalStore(
     subscribeAuth,
@@ -99,7 +99,7 @@ export default function Header() {
             <button 
               className={`btn btn-primary ${styles.authBtn}`}
               onClick={() => {
-                clearCart();
+                clearActiveCartOnLogout();
                 localStorage.removeItem('token');
                 localStorage.removeItem('user_id');
                 localStorage.removeItem('user_name');
