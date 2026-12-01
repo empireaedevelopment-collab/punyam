@@ -16,13 +16,68 @@ function getBackendUrl(): string {
   return '';
 }
 
-function buildForwardHeaders(request: NextRequest): Record<string, string> {
+function getValidAuthHeader(request: NextRequest): string | null {
+  const auth = (request.headers.get('authorization') || '').trim();
+  if (!auth) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(auth);
+  if (match) {
+    const token = match[1].trim();
+    if (!token || token === 'undefined' || token === 'null') {
+      return null;
+    }
+  }
+  return auth;
+}
+
+function buildForwardHeaders(authHeader: string | null): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const auth = request.headers.get('authorization');
-  if (auth) {
-    headers['Authorization'] = auth;
+  if (authHeader) {
+    headers['Authorization'] = authHeader;
   }
   return headers;
+}
+
+function isTokenNotValidResponse(status: number, data: unknown): boolean {
+  if (status !== 401 || !data || typeof data !== 'object') return false;
+  const record = data as Record<string, unknown>;
+  if (record.code === 'token_not_valid') return true;
+  if (
+    typeof record.detail === 'string' &&
+    record.detail.toLowerCase().includes('token not valid')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function forwardWithStaleTokenRetry(
+  url: string,
+  method: 'GET' | 'POST',
+  authHeader: string | null,
+  serializedBody?: string
+): Promise<{ status: number; data: unknown }> {
+  const init = (auth: string | null): RequestInit => ({
+    method,
+    headers: buildForwardHeaders(auth),
+    ...(serializedBody !== undefined ? { body: serializedBody } : {}),
+  });
+
+  const res = await fetch(url, init(authHeader));
+  const data = await res.json();
+
+  // DRF SimpleJWT rejects expired/stale Bearer tokens with 401 token_not_valid
+  // even on endpoints that allow unauthenticated access (e.g. POST /bookings/).
+  // If a stale Bearer token was sent and rejected, retry once without it; if the
+  // endpoint actually requires authentication (401/403), keep the original 401.
+  if (authHeader && isTokenNotValidResponse(res.status, data)) {
+    const retryRes = await fetch(url, init(null));
+    const retryData = await retryRes.json();
+    if (retryRes.status !== 401 && retryRes.status !== 403) {
+      return { status: retryRes.status, data: retryData };
+    }
+  }
+
+  return { status: res.status, data };
 }
 
 export async function POST(
@@ -44,14 +99,14 @@ export async function POST(
 
   try {
     const body = await request.json();
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: buildForwardHeaders(request),
-      body: JSON.stringify(body),
-    });
-
-    const data = await res.json();
-    return NextResponse.json(data, { status: res.status });
+    const authHeader = getValidAuthHeader(request);
+    const result = await forwardWithStaleTokenRetry(
+      url,
+      'POST',
+      authHeader,
+      JSON.stringify(body)
+    );
+    return NextResponse.json(result.data, { status: result.status });
   } catch {
     return NextResponse.json({ error: 'Failed to reach backend server' }, { status: 502 });
   }
@@ -76,13 +131,9 @@ export async function GET(
   const url = `${backendUrl}/api/${pathStr}/${queryString ? `?${queryString}` : ''}`;
 
   try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: buildForwardHeaders(request),
-    });
-
-    const data = await res.json();
-    return NextResponse.json(data, { status: res.status });
+    const authHeader = getValidAuthHeader(request);
+    const result = await forwardWithStaleTokenRetry(url, 'GET', authHeader);
+    return NextResponse.json(result.data, { status: result.status });
   } catch {
     return NextResponse.json({ error: 'Failed to reach backend server' }, { status: 502 });
   }
