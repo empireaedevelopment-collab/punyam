@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   Volume2,
   RefreshCw,
+  SwitchCamera,
 } from "lucide-react";
 
 const CALL_DURATION_SECONDS = 30 * 60;
@@ -92,6 +93,179 @@ function describeDeviceError(error: unknown, device: "camera" | "microphone"): s
     return `Your ${device} is being used by another app or tab. Close it and retry.`;
   }
   return `Could not start your ${device}.`;
+}
+
+/**
+ * Selects a real physical camera when multiple devices exist on a laptop,
+ * avoiding virtual/IR cameras that often output solid black frames by default.
+ */
+const VIRTUAL_OR_IR_CAMERA_RE = /virtual|obs|snap|infrared|\bir\b|depth|droidcam|manycam|splitcam|ndi/i;
+
+async function listAvailableCameras(): Promise<MediaDeviceInfo[]> {
+  try {
+    const cams = await AgoraRTC.getCameras();
+    return Array.isArray(cams) ? cams.filter((d) => Boolean(d?.deviceId)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pickPreferredCameraId(cameras: MediaDeviceInfo[]): string | undefined {
+  if (cameras.length <= 1) return undefined;
+  const physical = cameras.find((c) => !VIRTUAL_OR_IR_CAMERA_RE.test(c.label || ""));
+  // Only override default if the first camera looks virtual/IR and a physical camera exists
+  if (VIRTUAL_OR_IR_CAMERA_RE.test(cameras[0]?.label || "") && physical) {
+    return physical.deviceId;
+  }
+  return undefined;
+}
+
+/**
+ * Renders the local Agora camera track directly onto a native <video> element
+ * using 2D scaleX(-1) mirroring (avoiding Agora's 3D rotateY(180deg) wrapper,
+ * which can composite as a solid black box inside rounded thumbnails on Windows
+ * Chromium GPUs), and automatically keeps playback active across layout changes.
+ */
+function LocalCameraCanvas({
+  track,
+  syncKey,
+}: {
+  track: ICameraVideoTrack;
+  syncKey: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const fallbackHostRef = useRef<HTMLDivElement | null>(null);
+  const [useAgoraFallback, setUseAgoraFallback] = useState(false);
+
+  const attachLiveStream = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !track) return false;
+
+    let mst: MediaStreamTrack | null = null;
+    try {
+      mst = track.getMediaStreamTrack?.() ?? null;
+    } catch {
+      mst = null;
+    }
+
+    if (!mst || typeof MediaStream === "undefined") {
+      return false;
+    }
+
+    const existingTracks =
+      videoEl.srcObject instanceof MediaStream ? videoEl.srcObject.getVideoTracks() : [];
+    if (existingTracks[0] !== mst) {
+      videoEl.srcObject = new MediaStream([mst]);
+    }
+    videoEl.muted = true;
+    videoEl.playsInline = true;
+    if (videoEl.paused) {
+      void videoEl.play().catch(() => {});
+    }
+    return true;
+  }, [track]);
+
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !track) return;
+
+    const attached = attachLiveStream();
+    if (!attached) {
+      queueMicrotask(() => setUseAgoraFallback(true));
+      return;
+    }
+
+    queueMicrotask(() => setUseAgoraFallback(false));
+
+    const ensurePlaying = () => {
+      attachLiveStream();
+    };
+
+    videoEl.addEventListener("loadedmetadata", ensurePlaying);
+    videoEl.addEventListener("canplay", ensurePlaying);
+    videoEl.addEventListener("pause", ensurePlaying);
+    const resumeTimer = setTimeout(ensurePlaying, 300);
+
+    return () => {
+      clearTimeout(resumeTimer);
+      videoEl.removeEventListener("loadedmetadata", ensurePlaying);
+      videoEl.removeEventListener("canplay", ensurePlaying);
+      videoEl.removeEventListener("pause", ensurePlaying);
+      videoEl.srcObject = null;
+    };
+  }, [track, attachLiveStream]);
+
+  // Re-verify stream attachment & playback on layout/connection/device transitions
+  // without ever unmounting the <video> element or stopping the camera track.
+  useEffect(() => {
+    if (useAgoraFallback) return;
+    attachLiveStream();
+    const timer = setTimeout(() => {
+      attachLiveStream();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [syncKey, useAgoraFallback, attachLiveStream]);
+
+  // Fallback to Agora's DOM player only if MediaStreamTrack / MediaStream is unavailable
+  useEffect(() => {
+    if (!useAgoraFallback) return;
+    const el = fallbackHostRef.current;
+    if (!el || !track) return;
+    try {
+      track.play(el, { fit: "cover", mirror: true });
+    } catch (err) {
+      console.error("Failed to play Agora local video track:", err);
+    }
+    return () => {
+      const stillOwnsPlayer = Boolean(el.querySelector("video"));
+      if (stillOwnsPlayer && track.isPlaying) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+    };
+  }, [track, useAgoraFallback]);
+
+  if (useAgoraFallback) {
+    return (
+      <div
+        ref={fallbackHostRef}
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: "100%",
+          height: "100%",
+          overflow: "hidden",
+          backgroundColor: "#111",
+        }}
+      />
+    );
+  }
+
+  return (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: "100%",
+        height: "100%",
+        objectFit: "cover",
+        transform: "scaleX(-1)",
+        display: "block",
+        backgroundColor: "#111",
+      }}
+    />
+  );
 }
 
 /**
@@ -231,6 +405,9 @@ export default function VideoCallRoom({
   const [cameraLoading, setCameraLoading] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
+  const [availableCameras, setAvailableCameras] = useState<MediaDeviceInfo[]>([]);
+  const [activeCameraId, setActiveCameraId] = useState<string>("");
+  const [localVideoSyncTick, setLocalVideoSyncTick] = useState(0);
 
   const [tokenState, setTokenState] = useState<TokenState>({ status: "loading" });
   const [tokenAttempt, setTokenAttempt] = useState(0);
@@ -382,6 +559,43 @@ export default function VideoCallRoom({
       setLocalCameraTrack(track);
       setCameraOn(true);
       setCameraError(null);
+      setLocalVideoSyncTick((n) => n + 1);
+
+      const cams = await listAvailableCameras();
+      if (isMountedRef.current) {
+        setAvailableCameras(cams);
+        const currentDeviceId = track.getMediaStreamTrack?.()?.getSettings?.()?.deviceId || "";
+        const activeCam = cams.find((c) => c.deviceId === currentDeviceId);
+
+        // After permission is granted, camera labels become readable. If the OS default
+        // camera is an IR or virtual camera (often solid black), automatically switch
+        // to the first physical webcam.
+        if (
+          cams.length > 1 &&
+          activeCam &&
+          VIRTUAL_OR_IR_CAMERA_RE.test(activeCam.label || "")
+        ) {
+          const physical = cams.find((c) => !VIRTUAL_OR_IR_CAMERA_RE.test(c.label || ""));
+          if (physical?.deviceId) {
+            try {
+              await track.setDevice(physical.deviceId);
+              if (isMountedRef.current) {
+                setActiveCameraId(physical.deviceId);
+                setLocalVideoSyncTick((n) => n + 1);
+              }
+              return;
+            } catch {
+              // Fall back to current camera if setDevice fails
+            }
+          }
+        }
+
+        if (currentDeviceId) {
+          setActiveCameraId(currentDeviceId);
+        } else if (cams[0]?.deviceId) {
+          setActiveCameraId(cams[0].deviceId);
+        }
+      }
     },
     [disposeCameraTrack]
   );
@@ -438,7 +652,11 @@ export default function VideoCallRoom({
         await disposeCameraTrack(oldTrack);
       }
 
-      const track = await AgoraRTC.createCameraVideoTrack();
+      const camsBefore = await listAvailableCameras();
+      const preferredCameraId = pickPreferredCameraId(camsBefore);
+      const track = preferredCameraId
+        ? await AgoraRTC.createCameraVideoTrack({ cameraId: preferredCameraId })
+        : await AgoraRTC.createCameraVideoTrack();
       if (!isMountedRef.current || cameraRunIdRef.current !== runId) {
         track.close();
         return null;
@@ -518,9 +736,11 @@ export default function VideoCallRoom({
       setMicError(null);
 
       try {
+        const camsBefore = await listAvailableCameras();
+        const preferredCameraId = pickPreferredCameraId(camsBefore);
         const [audioTrack, videoTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
           { ANS: true, AEC: true, AGC: true },
-          {}
+          preferredCameraId ? { cameraId: preferredCameraId } : {}
         );
 
         if (
@@ -789,6 +1009,37 @@ export default function VideoCallRoom({
     }
   }, [micOn, initMicTrack, publishPendingTracks]);
 
+  const handleSwitchCamera = useCallback(async () => {
+    const track = cameraTrackRef.current;
+    const cams = availableCameras.length > 1 ? availableCameras : await listAvailableCameras();
+    if (cams.length <= 1) return;
+    if (isMountedRef.current) {
+      setAvailableCameras(cams);
+    }
+    const currentIdx = cams.findIndex((c) => c.deviceId === activeCameraId);
+    const nextCam = cams[(currentIdx + 1) % cams.length];
+    if (!nextCam?.deviceId) return;
+
+    if (!track || isMediaTrackEnded(track)) {
+      await initCameraTrack();
+      return;
+    }
+
+    try {
+      await track.setDevice(nextCam.deviceId);
+      if (isMountedRef.current) {
+        setActiveCameraId(nextCam.deviceId);
+        setCameraError(null);
+        setLocalVideoSyncTick((n) => n + 1);
+      }
+    } catch (err) {
+      console.error("Failed to switch camera:", err);
+      if (isMountedRef.current) {
+        setCameraError(describeDeviceError(err, "camera"));
+      }
+    }
+  }, [availableCameras, activeCameraId, initCameraTrack]);
+
   const handleToggleCamera = useCallback(async () => {
     const track = cameraTrackRef.current;
     if (!track || isMediaTrackEnded(track)) {
@@ -799,6 +1050,9 @@ export default function VideoCallRoom({
     try {
       await track.setEnabled(next);
       setCameraOn(next);
+      if (next) {
+        setLocalVideoSyncTick((n) => n + 1);
+      }
       if (next && clientRef.current && clientRef.current.connectionState === "CONNECTED") {
         await publishPendingTracks(clientRef.current);
       }
@@ -1114,6 +1368,8 @@ export default function VideoCallRoom({
           isLocalThumbnail
             ? {
                 position: "absolute",
+                top: "auto",
+                left: "auto",
                 bottom: 116,
                 right: 16,
                 width: "clamp(120px, 22vw, 220px)",
@@ -1124,24 +1380,29 @@ export default function VideoCallRoom({
                 boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
                 backgroundColor: "#222",
                 zIndex: 15,
-                filter: isTimeUp ? "blur(16px)" : "none",
-                transition: "filter 0.5s ease",
+                ...(isTimeUp ? { filter: "blur(16px)" } : {}),
               }
             : {
                 position: "absolute",
-                inset: 0,
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
                 width: "100%",
                 height: "100%",
                 overflow: "hidden",
                 backgroundColor: "#1a1a1a",
                 zIndex: 2,
-                filter: isTimeUp ? "blur(16px)" : "none",
-                transition: "filter 0.5s ease",
+                ...(isTimeUp ? { filter: "blur(16px)" } : {}),
               }
         }
       >
-        {localVideoActive ? (
-          <VideoTrackCanvas key="local-camera-canvas" track={localCameraTrack} mirror={true} />
+        {localVideoActive && localCameraTrack ? (
+          <LocalCameraCanvas
+            key="local-camera-canvas"
+            track={localCameraTrack}
+            syncKey={`${hasEntered}-${isLocalThumbnail}-${isConnected}-${activeCameraId}-${localVideoSyncTick}`}
+          />
         ) : (
           <div
             style={{
@@ -1222,6 +1483,35 @@ export default function VideoCallRoom({
               </>
             )}
           </div>
+        )}
+
+        {/* Compact Switch Camera button when multiple cameras exist on this device */}
+        {localVideoActive && availableCameras.length > 1 && (
+          <button
+            type="button"
+            onClick={() => void handleSwitchCamera()}
+            title="Switch camera"
+            style={{
+              position: "absolute",
+              top: isLocalThumbnail ? 8 : 16,
+              right: isLocalThumbnail ? 8 : 16,
+              zIndex: 25,
+              background: "rgba(0,0,0,0.65)",
+              color: "#fff",
+              border: "1px solid rgba(255,255,255,0.25)",
+              borderRadius: "999px",
+              padding: isLocalThumbnail ? "5px 8px" : "8px 12px",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              fontSize: isLocalThumbnail ? "10.5px" : "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            <SwitchCamera size={isLocalThumbnail ? 13 : 15} />
+            {!isLocalThumbnail && <span>Switch Camera</span>}
+          </button>
         )}
 
         {/* Local "You" badge inside active call (both main waiting view and small thumbnail) */}
