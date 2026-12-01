@@ -48,6 +48,19 @@ interface RazorpayWindow extends Window {
   Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
 }
 
+/** Checks whether the underlying browser MediaStreamTrack has ended. */
+function isMediaTrackEnded(
+  track: ICameraVideoTrack | IMicrophoneAudioTrack | null | undefined
+): boolean {
+  if (!track) return true;
+  try {
+    const mediaStreamTrack = track.getMediaStreamTrack?.();
+    return Boolean(mediaStreamTrack && mediaStreamTrack.readyState === "ended");
+  } catch {
+    return true;
+  }
+}
+
 /** Turns an Agora SDK / browser media error into something actionable. */
 function describeDeviceError(error: unknown, device: "camera" | "microphone"): string {
   const errObj = error as { code?: string; message?: string; name?: string; rtcError?: unknown } | null;
@@ -106,10 +119,6 @@ function VideoTrackCanvas({
     }
 
     return () => {
-      // Only stop if this container still holds the track's video element.
-      // Moving the same local camera track from preview -> waiting -> PiP
-      // automatically transfers ownership in Agora SDK, so checking ownership
-      // prevents cleanup from stopping the newly mounted player.
       const stillOwnsPlayer = Boolean(el.querySelector("video"));
       if (stillOwnsPlayer && track.isPlaying) {
         try {
@@ -208,6 +217,9 @@ export default function VideoCallRoom({
   const clientRef = useRef<IAgoraRTCClient | null>(null);
   const cameraTrackRef = useRef<ICameraVideoTrack | null>(null);
   const micTrackRef = useRef<IMicrophoneAudioTrack | null>(null);
+  const cameraEndedCleanupRef = useRef<(() => void) | null>(null);
+  const micEndedCleanupRef = useRef<(() => void) | null>(null);
+  const publishingTrackIdsRef = useRef<Set<string>>(new Set());
   const cameraRunIdRef = useRef(0);
   const micRunIdRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -253,29 +265,191 @@ export default function VideoCallRoom({
     };
   }, []);
 
-  // Helper to create camera track directly without blocking on pre-permission enumerateDevices()
+  // Safely unpublish (if published), unbind listeners, stop, and close a local track
+  const disposeCameraTrack = useCallback(async (track: ICameraVideoTrack | null) => {
+    cameraEndedCleanupRef.current?.();
+    cameraEndedCleanupRef.current = null;
+    if (!track) return;
+    const client = clientRef.current;
+    if (client && client.connectionState === "CONNECTED" && client.localTracks.includes(track)) {
+      try {
+        await client.unpublish(track);
+      } catch {
+        // Ignore unpublish errors during track replacement/cleanup
+      }
+    }
+    try {
+      track.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    try {
+      track.close();
+    } catch {
+      // Ignore close errors
+    }
+  }, []);
+
+  const disposeMicTrack = useCallback(async (track: IMicrophoneAudioTrack | null) => {
+    micEndedCleanupRef.current?.();
+    micEndedCleanupRef.current = null;
+    if (!track) return;
+    const client = clientRef.current;
+    if (client && client.connectionState === "CONNECTED" && client.localTracks.includes(track)) {
+      try {
+        await client.unpublish(track);
+      } catch {
+        // Ignore unpublish errors during track replacement/cleanup
+      }
+    }
+    try {
+      track.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    try {
+      track.close();
+    } catch {
+      // Ignore close errors
+    }
+  }, []);
+
+  // Helper to publish any ready, enabled, non-ended local tracks without concurrent duplicates
+  const publishPendingTracks = useCallback(async (client: IAgoraRTCClient) => {
+    if (client.connectionState !== "CONNECTED") return;
+    const candidates = [micTrackRef.current, cameraTrackRef.current].filter(
+      (t): t is IMicrophoneAudioTrack | ICameraVideoTrack => {
+        if (!t || !t.enabled || isMediaTrackEnded(t)) return false;
+        if (client.localTracks.includes(t)) return false;
+        if (publishingTrackIdsRef.current.has(t.getTrackId())) return false;
+        return true;
+      }
+    );
+
+    for (const track of candidates) {
+      const trackId = track.getTrackId();
+      if (
+        client.connectionState !== "CONNECTED" ||
+        !track.enabled ||
+        isMediaTrackEnded(track) ||
+        client.localTracks.includes(track) ||
+        publishingTrackIdsRef.current.has(trackId)
+      ) {
+        continue;
+      }
+      publishingTrackIdsRef.current.add(trackId);
+      try {
+        await client.publish(track);
+      } catch (err) {
+        console.error(`Failed to publish ${track.trackMediaType} track:`, err);
+      } finally {
+        publishingTrackIdsRef.current.delete(trackId);
+      }
+    }
+  }, []);
+
+  // Register a freshly created camera track and watch for hardware/OS track-ended events
+  const installCameraTrack = useCallback(
+    async (track: ICameraVideoTrack) => {
+      const prev = cameraTrackRef.current;
+      if (prev && prev !== track) {
+        await disposeCameraTrack(prev);
+      } else {
+        cameraEndedCleanupRef.current?.();
+        cameraEndedCleanupRef.current = null;
+      }
+
+      const handleEnded = () => {
+        if (cameraTrackRef.current !== track) return;
+        cameraTrackRef.current = null;
+        void disposeCameraTrack(track);
+        if (isMountedRef.current) {
+          setLocalCameraTrack(null);
+          setCameraError("Your camera stopped or was disconnected. Click Retry Camera to reconnect.");
+        }
+      };
+
+      track.on("track-ended", handleEnded);
+      cameraEndedCleanupRef.current = () => {
+        try {
+          track.off("track-ended", handleEnded);
+        } catch {
+          // Ignore listener cleanup errors
+        }
+      };
+
+      cameraTrackRef.current = track;
+      setLocalCameraTrack(track);
+      setCameraOn(true);
+      setCameraError(null);
+    },
+    [disposeCameraTrack]
+  );
+
+  // Register a freshly created microphone track and watch for track-ended events
+  const installMicTrack = useCallback(
+    async (track: IMicrophoneAudioTrack) => {
+      const prev = micTrackRef.current;
+      if (prev && prev !== track) {
+        await disposeMicTrack(prev);
+      } else {
+        micEndedCleanupRef.current?.();
+        micEndedCleanupRef.current = null;
+      }
+
+      const handleEnded = () => {
+        if (micTrackRef.current !== track) return;
+        micTrackRef.current = null;
+        void disposeMicTrack(track);
+        if (isMountedRef.current) {
+          setLocalMicTrack(null);
+          setMicError("Your microphone stopped or was disconnected. Toggle microphone to reconnect.");
+        }
+      };
+
+      track.on("track-ended", handleEnded);
+      micEndedCleanupRef.current = () => {
+        try {
+          track.off("track-ended", handleEnded);
+        } catch {
+          // Ignore listener cleanup errors
+        }
+      };
+
+      micTrackRef.current = track;
+      setLocalMicTrack(track);
+      setMicOn(true);
+      setMicError(null);
+    },
+    [disposeMicTrack]
+  );
+
+  // Safe, compatible standalone camera initialization (no forced 720p_1 constraint)
   const initCameraTrack = useCallback(async (): Promise<ICameraVideoTrack | null> => {
     const runId = ++cameraRunIdRef.current;
     setCameraLoading(true);
     setCameraError(null);
     try {
-      let track: ICameraVideoTrack;
-      try {
-        track = await AgoraRTC.createCameraVideoTrack({ encoderConfig: "720p_1" });
-      } catch {
-        // Fallback to default camera constraints for devices/browsers that reject 720p_1
-        track = await AgoraRTC.createCameraVideoTrack();
+      // Unpublish & close any stale/ended camera track before requesting a fresh handle
+      if (cameraTrackRef.current) {
+        const oldTrack = cameraTrackRef.current;
+        cameraTrackRef.current = null;
+        setLocalCameraTrack(null);
+        await disposeCameraTrack(oldTrack);
       }
+
+      const track = await AgoraRTC.createCameraVideoTrack();
       if (!isMountedRef.current || cameraRunIdRef.current !== runId) {
         track.close();
         return null;
       }
-      cameraTrackRef.current?.stop();
-      cameraTrackRef.current?.close();
-      cameraTrackRef.current = track;
-      setLocalCameraTrack(track);
-      setCameraOn(true);
-      setCameraError(null);
+
+      await installCameraTrack(track);
+
+      const client = clientRef.current;
+      if (client && client.connectionState === "CONNECTED") {
+        await publishPendingTracks(client);
+      }
       return track;
     } catch (err) {
       console.error("Camera initialization failed:", err);
@@ -289,12 +463,19 @@ export default function VideoCallRoom({
         setCameraLoading(false);
       }
     }
-  }, []);
+  }, [disposeCameraTrack, installCameraTrack, publishPendingTracks]);
 
   const initMicTrack = useCallback(async (): Promise<IMicrophoneAudioTrack | null> => {
     const runId = ++micRunIdRef.current;
     setMicError(null);
     try {
+      if (micTrackRef.current) {
+        const oldTrack = micTrackRef.current;
+        micTrackRef.current = null;
+        setLocalMicTrack(null);
+        await disposeMicTrack(oldTrack);
+      }
+
       let track: IMicrophoneAudioTrack;
       try {
         track = await AgoraRTC.createMicrophoneAudioTrack({ ANS: true, AEC: true, AGC: true });
@@ -305,12 +486,13 @@ export default function VideoCallRoom({
         track.close();
         return null;
       }
-      micTrackRef.current?.stop();
-      micTrackRef.current?.close();
-      micTrackRef.current = track;
-      setLocalMicTrack(track);
-      setMicOn(true);
-      setMicError(null);
+
+      await installMicTrack(track);
+
+      const client = clientRef.current;
+      if (client && client.connectionState === "CONNECTED") {
+        await publishPendingTracks(client);
+      }
       return track;
     } catch (err) {
       console.error("Microphone initialization failed:", err);
@@ -320,22 +502,72 @@ export default function VideoCallRoom({
       }
       return null;
     }
-  }, []);
+  }, [disposeMicTrack, installMicTrack, publishPendingTracks]);
 
-  // Immediately start local camera + mic preview on mount so the caller sees
-  // themselves live BEFORE clicking "Join Consultation".
+  // Acquire mic + camera atomically on mount using Agora's combined helper (single permission
+  // prompt, default compatible camera constraints), falling back sequentially & independently
+  // so a failure in one device never prevents the other from working.
   useEffect(() => {
     let disposed = false;
+
+    const initMediaOnMount = async () => {
+      const camRunId = ++cameraRunIdRef.current;
+      const micRunId = ++micRunIdRef.current;
+      setCameraLoading(true);
+      setCameraError(null);
+      setMicError(null);
+
+      try {
+        const [audioTrack, videoTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
+          { ANS: true, AEC: true, AGC: true },
+          {}
+        );
+
+        if (
+          disposed ||
+          !isMountedRef.current ||
+          cameraRunIdRef.current !== camRunId ||
+          micRunIdRef.current !== micRunId
+        ) {
+          audioTrack.close();
+          videoTrack.close();
+          return;
+        }
+
+        await installMicTrack(audioTrack);
+        await installCameraTrack(videoTrack);
+        if (isMountedRef.current && cameraRunIdRef.current === camRunId) {
+          setCameraLoading(false);
+        }
+        return;
+      } catch (combinedErr) {
+        if (disposed || !isMountedRef.current) return;
+        console.warn(
+          "Combined mic+camera init failed, falling back to independent sequential init:",
+          combinedErr
+        );
+      }
+
+      // Independent sequential fallback: microphone first, then camera
+      if (disposed || !isMountedRef.current) return;
+      await initMicTrack();
+      if (disposed || !isMountedRef.current) return;
+      await initCameraTrack();
+    };
+
     queueMicrotask(() => {
       if (disposed) return;
-      void initCameraTrack();
-      void initMicTrack();
+      void initMediaOnMount();
     });
 
     return () => {
       disposed = true;
       cameraRunIdRef.current += 1;
       micRunIdRef.current += 1;
+      cameraEndedCleanupRef.current?.();
+      cameraEndedCleanupRef.current = null;
+      micEndedCleanupRef.current?.();
+      micEndedCleanupRef.current = null;
       cameraTrackRef.current?.stop();
       cameraTrackRef.current?.close();
       cameraTrackRef.current = null;
@@ -343,7 +575,7 @@ export default function VideoCallRoom({
       micTrackRef.current?.close();
       micTrackRef.current = null;
     };
-  }, [initCameraTrack, initMicTrack]);
+  }, [initCameraTrack, initMicTrack, installCameraTrack, installMicTrack]);
 
   // Fetch the RTC token from our server route
   useEffect(() => {
@@ -405,22 +637,6 @@ export default function VideoCallRoom({
     };
   }, [channelName, tokenAttempt, appId]);
 
-  // Helper to publish any ready, enabled local tracks that aren't published yet
-  const publishPendingTracks = useCallback(async (client: IAgoraRTCClient) => {
-    if (client.connectionState !== "CONNECTED") return;
-    const candidates = [micTrackRef.current, cameraTrackRef.current].filter(
-      (t): t is IMicrophoneAudioTrack | ICameraVideoTrack =>
-        Boolean(t && t.enabled && !client.localTracks.includes(t))
-    );
-    for (const track of candidates) {
-      try {
-        await client.publish(track);
-      } catch (err) {
-        console.error(`Failed to publish ${track.trackMediaType} track:`, err);
-      }
-    }
-  }, []);
-
   // Join the Agora channel once the user clicks "Join Consultation" and token is ready
   const tokenValue = tokenState.status === "ready" ? tokenState.token : null;
   const tokenUid = tokenState.status === "ready" ? tokenState.uid : 0;
@@ -430,6 +646,8 @@ export default function VideoCallRoom({
     if (!hasEntered || !tokenValue || !tokenAppId) return;
 
     let cancelled = false;
+    const publishingSet = publishingTrackIdsRef.current;
+    publishingSet.clear();
     const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
     clientRef.current = client;
 
@@ -518,7 +736,7 @@ export default function VideoCallRoom({
         }
         syncRemotes();
 
-        // Publish our live mic and camera tracks
+        // Publish our live mic and camera tracks (guarded against duplicate concurrent calls)
         await publishPendingTracks(client);
       } catch (err) {
         console.error("Failed to join Agora channel:", err);
@@ -532,6 +750,7 @@ export default function VideoCallRoom({
 
     return () => {
       cancelled = true;
+      publishingSet.clear();
       setIsConnected(false);
       setRemoteUsers([]);
       client.removeAllListeners();
@@ -542,7 +761,7 @@ export default function VideoCallRoom({
     };
   }, [hasEntered, tokenValue, tokenUid, tokenAppId, channelName, publishPendingTracks]);
 
-  // If local tracks finish creating or are retried AFTER we already joined, publish them immediately
+  // If local tracks finish creating or are re-enabled AFTER joining, publish them safely
   useEffect(() => {
     const client = clientRef.current;
     if (!isConnected || !client) return;
@@ -551,11 +770,8 @@ export default function VideoCallRoom({
 
   const handleToggleMic = useCallback(async () => {
     const track = micTrackRef.current;
-    if (!track) {
-      const created = await initMicTrack();
-      if (created && clientRef.current && clientRef.current.connectionState === "CONNECTED") {
-        await publishPendingTracks(clientRef.current);
-      }
+    if (!track || isMediaTrackEnded(track)) {
+      await initMicTrack();
       return;
     }
     const next = !micOn;
@@ -567,16 +783,16 @@ export default function VideoCallRoom({
       }
     } catch (err) {
       console.error("Failed to toggle microphone:", err);
+      if (next) {
+        await initMicTrack();
+      }
     }
   }, [micOn, initMicTrack, publishPendingTracks]);
 
   const handleToggleCamera = useCallback(async () => {
     const track = cameraTrackRef.current;
-    if (!track) {
-      const created = await initCameraTrack();
-      if (created && clientRef.current && clientRef.current.connectionState === "CONNECTED") {
-        await publishPendingTracks(clientRef.current);
-      }
+    if (!track || isMediaTrackEnded(track)) {
+      await initCameraTrack();
       return;
     }
     const next = !cameraOn;
@@ -588,6 +804,9 @@ export default function VideoCallRoom({
       }
     } catch (err) {
       console.error("Failed to toggle camera:", err);
+      if (next) {
+        await initCameraTrack();
+      }
     }
   }, [cameraOn, initCameraTrack, publishPendingTracks]);
 
@@ -622,6 +841,10 @@ export default function VideoCallRoom({
 
   const handleEndCall = useCallback(async () => {
     try {
+      cameraEndedCleanupRef.current?.();
+      cameraEndedCleanupRef.current = null;
+      micEndedCleanupRef.current?.();
+      micEndedCleanupRef.current = null;
       cameraTrackRef.current?.stop();
       cameraTrackRef.current?.close();
       cameraTrackRef.current = null;
@@ -684,13 +907,15 @@ export default function VideoCallRoom({
 
   const remoteMicOff = remoteUsers.length > 0 && remoteUsers.every((u) => !u.hasAudio);
 
-  const deviceWarning = useMemo(() => {
-    if (joinError) return joinError;
-    if (micError) return micError;
-    if (remoteMicOff) return `${remoteDisplayName}'s microphone is off - they cannot be heard.`;
-    if (cameraError) return cameraError;
-    return null;
-  }, [joinError, micError, remoteMicOff, remoteDisplayName, cameraError]);
+  // Never hide cameraError behind remoteMicOff — show all active warnings clearly.
+  const activeWarnings = useMemo(() => {
+    const warnings: string[] = [];
+    if (joinError) warnings.push(joinError);
+    if (micError) warnings.push(micError);
+    if (cameraError) warnings.push(cameraError);
+    if (remoteMicOff) warnings.push(`${remoteDisplayName}'s microphone is off - they cannot be heard.`);
+    return warnings;
+  }, [joinError, micError, cameraError, remoteMicOff, remoteDisplayName]);
 
   // Token error screen
   if (tokenState.status === "error") {
@@ -763,238 +988,12 @@ export default function VideoCallRoom({
     );
   }
 
-  // PRE-JOIN CAMERA PREVIEW SCREEN:
-  // Caller immediately sees their own live camera before joining the call.
-  if (!hasEntered) {
-    const ready = tokenState.status === "ready";
-    return (
-      <div
-        style={{
-          position: "relative",
-          width: "100%",
-          height: "75vh",
-          minHeight: "480px",
-          background: "#111",
-          borderRadius: "16px",
-          overflow: "hidden",
-          boxShadow: "0 20px 40px rgba(0,0,0,0.2)",
-        }}
-      >
-        {/* Full-screen live local camera preview */}
-        {localCameraTrack && cameraOn ? (
-          <VideoTrackCanvas track={localCameraTrack} mirror={true} />
-        ) : (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "12px",
-              background: "#1a1a1a",
-              color: "#ccc",
-              padding: "24px",
-              textAlign: "center",
-            }}
-          >
-            {cameraLoading ? (
-              <>
-                <div
-                  style={{
-                    width: "48px",
-                    height: "48px",
-                    borderRadius: "50%",
-                    border: "3px solid #333",
-                    borderTopColor: "#8ba145",
-                    animation: "spin 1s linear infinite",
-                  }}
-                />
-                <p style={{ fontSize: "15px", color: "#ddd" }}>Starting your camera preview...</p>
-                <p style={{ fontSize: "13px", color: "#888" }}>
-                  Please allow camera &amp; microphone access if your browser prompts.
-                </p>
-                <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
-              </>
-            ) : (
-              <>
-                <VideoOff size={40} color="#888" />
-                <p style={{ fontSize: "16px", fontWeight: 600, color: "#fff" }}>
-                  {cameraError ? "Camera unavailable" : "Camera is off"}
-                </p>
-                {cameraError && (
-                  <p style={{ fontSize: "13px", color: "#ff9b9b", maxWidth: "420px", lineHeight: 1.5 }}>
-                    {cameraError}
-                  </p>
-                )}
-                {cameraError && (
-                  <button
-                    type="button"
-                    onClick={() => void initCameraTrack()}
-                    style={{
-                      marginTop: "6px",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "10px 18px",
-                      borderRadius: "8px",
-                      background: "rgba(255,255,255,0.12)",
-                      color: "#fff",
-                      border: "1px solid rgba(255,255,255,0.2)",
-                      fontSize: "13px",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <RefreshCw size={14} /> Retry Camera
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Top-left preview badge & mic warning */}
-        <div
-          style={{
-            position: "absolute",
-            top: 16,
-            left: 16,
-            right: 16,
-            zIndex: 10,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-start",
-            gap: "8px",
-            pointerEvents: "none",
-          }}
-        >
-          <div
-            style={{
-              background: "rgba(0,0,0,0.65)",
-              color: "#fff",
-              padding: "8px 16px",
-              borderRadius: "999px",
-              fontSize: "13px",
-              fontWeight: 600,
-              backdropFilter: "blur(10px)",
-            }}
-          >
-            Camera Preview — You
-          </div>
-          {micError && (
-            <div
-              style={{
-                background: "rgba(255,68,68,0.9)",
-                color: "#fff",
-                padding: "8px 14px",
-                borderRadius: "12px",
-                fontSize: "12.5px",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                maxWidth: "min(480px, 100%)",
-              }}
-            >
-              <AlertTriangle size={15} style={{ flexShrink: 0 }} />
-              <span>{micError}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Bottom pre-join controls + Join button */}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 10,
-            padding: "28px 20px 24px",
-            background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.45) 70%, transparent 100%)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: "14px",
-          }}
-        >
-          <p style={{ color: "#e5e5e5", fontSize: "14px", margin: 0, textAlign: "center" }}>
-            Ready to join your call with <strong>{remoteDisplayName}</strong>?
-          </p>
-
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap", justifyContent: "center" }}>
-            <button
-              type="button"
-              onClick={() => void handleToggleMic()}
-              title={micOn && localMicTrack ? "Mute microphone" : "Unmute microphone"}
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: "50%",
-                border: "none",
-                background: micOn && localMicTrack ? "rgba(255,255,255,0.18)" : "#ff4444",
-                color: "#fff",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-            >
-              {micOn && localMicTrack ? <Mic size={22} /> : <MicOff size={22} />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleToggleCamera()}
-              title={cameraOn && localCameraTrack ? "Turn camera off" : "Turn camera on"}
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: "50%",
-                border: "none",
-                background: cameraOn && localCameraTrack ? "rgba(255,255,255,0.18)" : "#ff4444",
-                color: "#fff",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-            >
-              {cameraOn && localCameraTrack ? <Video size={22} /> : <VideoOff size={22} />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setHasEntered(true)}
-              disabled={!ready}
-              style={{
-                padding: "13px 30px",
-                background: ready ? "#8ba145" : "#444",
-                color: "#fff",
-                border: "none",
-                borderRadius: "999px",
-                cursor: ready ? "pointer" : "not-allowed",
-                fontWeight: 700,
-                fontSize: "15px",
-                boxShadow: ready ? "0 6px 20px rgba(139,161,69,0.4)" : "none",
-              }}
-            >
-              {ready ? "Join Consultation" : "Preparing room..."}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ACTIVE CALL VIEW:
-  // - When remote participant(s) are connected:
-  //     BIG MAIN SCREEN  = Remote participant (Astrologer for User; User for Astrologer)
-  //     SMALL PIP CORNER = Local camera ("You")
-  // - While waiting for the remote participant to join:
-  //     MAIN SCREEN shows your own live camera with a waiting status pill (never blank/dark).
+  const ready = tokenState.status === "ready";
   const hasRemoteParticipants = remoteUsers.length > 0;
+  // Local video stays in ONE persistent DOM container across pre-join, waiting,
+  // active-call thumbnail, and remote-left states — only its layout style changes.
+  const isLocalThumbnail = hasEntered && hasRemoteParticipants;
+  const localVideoActive = Boolean(localCameraTrack && cameraOn);
 
   return (
     <div
@@ -1009,210 +1008,111 @@ export default function VideoCallRoom({
         boxShadow: "0 20px 40px rgba(0,0,0,0.2)",
       }}
     >
-      {/* Top-left overlays: Timer, Warnings, Audio Check */}
-      <div
-        style={{
-          position: "absolute",
-          top: 16,
-          left: 16,
-          right: 16,
-          zIndex: 20,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "flex-start",
-          gap: "8px",
-          pointerEvents: "none",
-        }}
-      >
-        <div
-          style={{
-            background: "rgba(0,0,0,0.6)",
-            padding: "10px 20px",
-            borderRadius: "30px",
-            color: "white",
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            backdropFilter: "blur(10px)",
-          }}
-        >
-          <Clock size={18} color={timeLeft < 300 ? "#ff4444" : "#fff"} />
-          <span style={{ fontWeight: 600, fontSize: "18px", color: timeLeft < 300 ? "#ff4444" : "white" }}>
-            {formatTime(timeLeft)}
-          </span>
-        </div>
+      <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
 
-        {deviceWarning && (
-          <div
-            style={{
-              background: "rgba(255,68,68,0.9)",
-              padding: "10px 16px",
-              borderRadius: "16px",
-              color: "white",
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              fontSize: "13px",
-              maxWidth: "min(520px, 100%)",
-            }}
-          >
-            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-            <span>{deviceWarning}</span>
-          </div>
-        )}
-
+      {/* REMOTE VIDEO MAIN STAGE (rendered behind local thumbnail whenever remote participant(s) are connected) */}
+      {hasEntered && hasRemoteParticipants && (
         <div
-          style={{
-            background: "rgba(0,0,0,0.6)",
-            padding: "10px 14px",
-            borderRadius: "12px",
-            backdropFilter: "blur(10px)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "7px",
-          }}
-        >
-          <span style={{ fontSize: "10px", color: "#999", letterSpacing: "0.06em" }}>AUDIO CHECK</span>
-          <AudioMeter
-            label="You"
-            track={micOn ? localMicTrack : null}
-            missingNote={!localMicTrack ? "mic not started" : "muted"}
-          />
-          <AudioMeter
-            label={remoteRole}
-            track={remoteUsers[0]?.audioTrack}
-            missingNote={remoteUsers.length === 0 ? "not joined" : "not sending audio"}
-          />
-        </div>
-      </div>
-
-      {/* Autoplay blocked overlay */}
-      {autoplayBlocked && (
-        <div
-          onClick={() => {
-            setAutoplayBlocked(false);
-            remoteUsers.forEach((u) => {
-              try {
-                u.audioTrack?.play();
-              } catch {
-                // Ignore
-              }
-            });
-          }}
           style={{
             position: "absolute",
             inset: 0,
-            zIndex: 60,
-            background: "rgba(0,0,0,0.75)",
-            backdropFilter: "blur(4px)",
+            width: "100%",
+            height: "100%",
             display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
+            flexWrap: "wrap",
+            zIndex: 1,
+            filter: isTimeUp ? "blur(16px)" : "none",
+            transition: "filter 0.5s ease",
           }}
         >
-          <div style={{ textAlign: "center", color: "#fff", padding: "32px" }}>
-            <Volume2 size={44} style={{ marginBottom: "16px" }} />
-            <h3 style={{ fontSize: "20px", marginBottom: "10px", color: "#fff" }}>Tap to enable sound</h3>
-            <p style={{ color: "#bbb", fontSize: "14px", maxWidth: "340px", lineHeight: 1.6 }}>
-              Your browser blocked audio until you interact with the page. Tap anywhere to hear {remoteDisplayName}.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* MAIN STAGE */}
-      <div
-        style={{
-          position: "relative",
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          flexWrap: "wrap",
-          filter: isTimeUp ? "blur(16px)" : "none",
-          transition: "filter 0.5s ease",
-        }}
-      >
-        {hasRemoteParticipants ? (
-          <>
-            {/* BIG MAIN SCREEN: Opposite person (Astrologer for User; Client for Astrologer) */}
-            {remoteUsers.map((user) => (
-              <div
-                key={String(user.uid)}
-                style={{
-                  flex: 1,
-                  minWidth: "min(300px, 100%)",
-                  height: "100%",
-                  position: "relative",
-                  backgroundColor: "#141414",
-                  overflow: "hidden",
-                }}
-              >
-                {user.hasVideo && user.videoTrack ? (
-                  <VideoTrackCanvas track={user.videoTrack} mirror={false} />
-                ) : (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "12px",
-                      color: "#ccc",
-                      background: "radial-gradient(circle at center, #242424 0%, #111 100%)",
-                      padding: "24px",
-                      textAlign: "center",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: "72px",
-                        height: "72px",
-                        borderRadius: "50%",
-                        background: "rgba(139,161,69,0.2)",
-                        border: "2px solid #8ba145",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: "#c8df7b",
-                      }}
-                    >
-                      <VideoOff size={30} />
-                    </div>
-                    <p style={{ fontSize: "16px", fontWeight: 600, color: "#fff", margin: 0 }}>
-                      {remoteDisplayName}&apos;s camera is off
-                    </p>
-                    <p style={{ fontSize: "13px", color: "#999", margin: 0 }}>
-                      {user.hasAudio ? "Connected with audio" : "Waiting for video stream..."}
-                    </p>
-                  </div>
-                )}
-
+          {remoteUsers.map((user) => (
+            <div
+              key={String(user.uid)}
+              style={{
+                flex: 1,
+                minWidth: "min(300px, 100%)",
+                height: "100%",
+                position: "relative",
+                backgroundColor: "#141414",
+                overflow: "hidden",
+              }}
+            >
+              {user.hasVideo && user.videoTrack ? (
+                <VideoTrackCanvas track={user.videoTrack} mirror={false} />
+              ) : (
                 <div
                   style={{
                     position: "absolute",
-                    bottom: 120,
-                    left: 16,
-                    zIndex: 10,
-                    background: "rgba(0,0,0,0.65)",
-                    color: "white",
-                    padding: "6px 16px",
-                    borderRadius: "20px",
-                    fontSize: "14px",
-                    fontWeight: 600,
-                    backdropFilter: "blur(10px)",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "12px",
+                    color: "#ccc",
+                    background: "radial-gradient(circle at center, #242424 0%, #111 100%)",
+                    padding: "24px",
+                    textAlign: "center",
                   }}
                 >
-                  {remoteDisplayName}
+                  <div
+                    style={{
+                      width: "72px",
+                      height: "72px",
+                      borderRadius: "50%",
+                      background: "rgba(139,161,69,0.2)",
+                      border: "2px solid #8ba145",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#c8df7b",
+                    }}
+                  >
+                    <VideoOff size={30} />
+                  </div>
+                  <p style={{ fontSize: "16px", fontWeight: 600, color: "#fff", margin: 0 }}>
+                    {remoteDisplayName}&apos;s camera is off
+                  </p>
+                  <p style={{ fontSize: "13px", color: "#999", margin: 0 }}>
+                    {user.hasAudio ? "Connected with audio" : "Waiting for video stream..."}
+                  </p>
                 </div>
-              </div>
-            ))}
+              )}
 
-            {/* SMALL PIP CORNER BOX: Your own live camera ("You") */}
-            <div
-              style={{
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: 120,
+                  left: 16,
+                  zIndex: 10,
+                  background: "rgba(0,0,0,0.65)",
+                  color: "white",
+                  padding: "6px 16px",
+                  borderRadius: "20px",
+                  fontSize: "14px",
+                  fontWeight: 600,
+                  backdropFilter: "blur(10px)",
+                }}
+              >
+                {remoteDisplayName}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* PERSISTENT LOCAL VIDEO CONTAINER:
+          - Pre-join (!hasEntered): fills large main area
+          - Waiting (hasEntered && no remote): fills large main area
+          - Remote joined (hasEntered && remote connected): shrinks to bottom-right thumbnail
+          - Remote left (hasEntered && no remote): returns to large main area without stopping track */}
+      <div
+        key="persistent-local-video-stage"
+        data-testid="local-video-stage"
+        data-layout={isLocalThumbnail ? "thumbnail" : "main"}
+        style={
+          isLocalThumbnail
+            ? {
                 position: "absolute",
                 bottom: 116,
                 right: 16,
@@ -1224,90 +1124,362 @@ export default function VideoCallRoom({
                 boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
                 backgroundColor: "#222",
                 zIndex: 15,
-              }}
-            >
-              {localCameraTrack && cameraOn ? (
-                <VideoTrackCanvas track={localCameraTrack} mirror={true} />
-              ) : (
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    background: "#262626",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "#999",
-                    gap: "6px",
-                    padding: "12px",
-                    textAlign: "center",
-                    fontSize: "12px",
-                  }}
-                >
-                  <VideoOff size={20} />
-                  <span>{cameraError ? "No camera" : "Camera Off"}</span>
-                </div>
-              )}
-              <div
-                style={{
-                  position: "absolute",
-                  bottom: 8,
-                  left: 8,
-                  zIndex: 5,
-                  background: "rgba(0,0,0,0.65)",
-                  color: "white",
-                  padding: "3px 10px",
-                  borderRadius: "10px",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                }}
-              >
-                You
-              </div>
-            </div>
-          </>
+                filter: isTimeUp ? "blur(16px)" : "none",
+                transition: "filter 0.5s ease",
+              }
+            : {
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                overflow: "hidden",
+                backgroundColor: "#1a1a1a",
+                zIndex: 2,
+                filter: isTimeUp ? "blur(16px)" : "none",
+                transition: "filter 0.5s ease",
+              }
+        }
+      >
+        {localVideoActive ? (
+          <VideoTrackCanvas key="local-camera-canvas" track={localCameraTrack} mirror={true} />
         ) : (
-          /* WAITING FOR OPPOSITE PERSON TO JOIN:
-             Show caller's own live camera on screen instead of a blank black screen */
           <div
             style={{
-              position: "relative",
-              flex: 1,
-              width: "100%",
-              height: "100%",
-              backgroundColor: "#1a1a1a",
-              overflow: "hidden",
+              position: "absolute",
+              inset: 0,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: isLocalThumbnail ? "6px" : "12px",
+              background: isLocalThumbnail ? "#262626" : "#1a1a1a",
+              color: "#ccc",
+              padding: isLocalThumbnail ? "10px" : "24px",
+              textAlign: "center",
             }}
           >
-            {localCameraTrack && cameraOn ? (
-              <VideoTrackCanvas track={localCameraTrack} mirror={true} />
+            {cameraLoading ? (
+              <>
+                <div
+                  style={{
+                    width: isLocalThumbnail ? "24px" : "48px",
+                    height: isLocalThumbnail ? "24px" : "48px",
+                    borderRadius: "50%",
+                    border: isLocalThumbnail ? "2px solid #444" : "3px solid #333",
+                    borderTopColor: "#8ba145",
+                    animation: "spin 1s linear infinite",
+                  }}
+                />
+                <p style={{ fontSize: isLocalThumbnail ? "11.5px" : "15px", color: "#ddd", margin: 0 }}>
+                  Starting camera...
+                </p>
+                {!isLocalThumbnail && (
+                  <p style={{ fontSize: "13px", color: "#888", margin: 0 }}>
+                    Please allow camera &amp; microphone access if your browser prompts.
+                  </p>
+                )}
+              </>
             ) : (
+              <>
+                <VideoOff size={isLocalThumbnail ? 20 : 40} color="#888" />
+                <p
+                  style={{
+                    fontSize: isLocalThumbnail ? "12px" : "16px",
+                    fontWeight: 600,
+                    color: "#fff",
+                    margin: 0,
+                  }}
+                >
+                  {cameraError ? "Camera unavailable" : "Camera Off"}
+                </p>
+                {!isLocalThumbnail && cameraError && (
+                  <p style={{ fontSize: "13px", color: "#ff9b9b", maxWidth: "420px", lineHeight: 1.5, margin: 0 }}>
+                    {cameraError}
+                  </p>
+                )}
+                {cameraError && (
+                  <button
+                    type="button"
+                    onClick={() => void initCameraTrack()}
+                    style={{
+                      marginTop: isLocalThumbnail ? "2px" : "6px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: isLocalThumbnail ? "5px 10px" : "10px 18px",
+                      borderRadius: "8px",
+                      background: "rgba(255,255,255,0.14)",
+                      color: "#fff",
+                      border: "1px solid rgba(255,255,255,0.24)",
+                      fontSize: isLocalThumbnail ? "11px" : "13px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <RefreshCw size={isLocalThumbnail ? 12 : 14} /> Retry Camera
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Local "You" badge inside active call (both main waiting view and small thumbnail) */}
+        {hasEntered && (
+          <div
+            style={
+              isLocalThumbnail
+                ? {
+                    position: "absolute",
+                    bottom: 8,
+                    left: 8,
+                    zIndex: 5,
+                    background: "rgba(0,0,0,0.65)",
+                    color: "white",
+                    padding: "3px 10px",
+                    borderRadius: "10px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                  }
+                : {
+                    position: "absolute",
+                    bottom: 120,
+                    left: 16,
+                    zIndex: 10,
+                    background: "rgba(0,0,0,0.65)",
+                    color: "white",
+                    padding: "6px 16px",
+                    borderRadius: "20px",
+                    fontSize: "14px",
+                    fontWeight: 600,
+                  }
+            }
+          >
+            You
+          </div>
+        )}
+      </div>
+
+      {/* PRE-JOIN OVERLAYS & JOIN BAR */}
+      {!hasEntered ? (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              top: 16,
+              left: 16,
+              right: 16,
+              zIndex: 20,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: "8px",
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              style={{
+                background: "rgba(0,0,0,0.65)",
+                color: "#fff",
+                padding: "8px 16px",
+                borderRadius: "999px",
+                fontSize: "13px",
+                fontWeight: 600,
+                backdropFilter: "blur(10px)",
+              }}
+            >
+              Camera Preview — You
+            </div>
+            {micError && (
               <div
                 style={{
-                  position: "absolute",
-                  inset: 0,
+                  background: "rgba(255,68,68,0.9)",
+                  color: "#fff",
+                  padding: "8px 14px",
+                  borderRadius: "12px",
+                  fontSize: "12.5px",
                   display: "flex",
-                  flexDirection: "column",
                   alignItems: "center",
-                  justifyContent: "center",
-                  color: "#888",
-                  gap: "10px",
+                  gap: "8px",
+                  maxWidth: "min(480px, 100%)",
                 }}
               >
-                <VideoOff size={34} />
-                <span style={{ fontSize: "14px" }}>{cameraError ? "Camera unavailable" : "Camera Off"}</span>
+                <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                <span>{micError}</span>
               </div>
             )}
+          </div>
 
-            {/* Waiting Status Pill */}
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 20,
+              padding: "28px 20px 24px",
+              background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.45) 70%, transparent 100%)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "14px",
+            }}
+          >
+            <p style={{ color: "#e5e5e5", fontSize: "14px", margin: 0, textAlign: "center" }}>
+              Ready to join your call with <strong>{remoteDisplayName}</strong>?
+            </p>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap", justifyContent: "center" }}>
+              <button
+                type="button"
+                onClick={() => void handleToggleMic()}
+                title={micOn && localMicTrack ? "Mute microphone" : "Unmute microphone"}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  border: "none",
+                  background: micOn && localMicTrack ? "rgba(255,255,255,0.18)" : "#ff4444",
+                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                {micOn && localMicTrack ? <Mic size={22} /> : <MicOff size={22} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleCamera()}
+                title={cameraOn && localCameraTrack ? "Turn camera off" : "Turn camera on"}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  border: "none",
+                  background: cameraOn && localCameraTrack ? "rgba(255,255,255,0.18)" : "#ff4444",
+                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                {cameraOn && localCameraTrack ? <Video size={22} /> : <VideoOff size={22} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setHasEntered(true)}
+                disabled={!ready}
+                style={{
+                  padding: "13px 30px",
+                  background: ready ? "#8ba145" : "#444",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "999px",
+                  cursor: ready ? "pointer" : "not-allowed",
+                  fontWeight: 700,
+                  fontSize: "15px",
+                  boxShadow: ready ? "0 6px 20px rgba(139,161,69,0.4)" : "none",
+                }}
+              >
+                {ready ? "Join Consultation" : "Preparing room..."}
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Top-left overlays: Timer, Warnings (never hiding camera errors), Audio Check */}
+          <div
+            style={{
+              position: "absolute",
+              top: 16,
+              left: 16,
+              right: 16,
+              zIndex: 20,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: "8px",
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              style={{
+                background: "rgba(0,0,0,0.6)",
+                padding: "10px 20px",
+                borderRadius: "30px",
+                color: "white",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                backdropFilter: "blur(10px)",
+              }}
+            >
+              <Clock size={18} color={timeLeft < 300 ? "#ff4444" : "#fff"} />
+              <span style={{ fontWeight: 600, fontSize: "18px", color: timeLeft < 300 ? "#ff4444" : "white" }}>
+                {formatTime(timeLeft)}
+              </span>
+            </div>
+
+            {activeWarnings.map((warning) => (
+              <div
+                key={warning}
+                style={{
+                  background: "rgba(255,68,68,0.9)",
+                  padding: "10px 16px",
+                  borderRadius: "16px",
+                  color: "white",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  fontSize: "13px",
+                  maxWidth: "min(520px, 100%)",
+                }}
+              >
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>{warning}</span>
+              </div>
+            ))}
+
+            <div
+              style={{
+                background: "rgba(0,0,0,0.6)",
+                padding: "10px 14px",
+                borderRadius: "12px",
+                backdropFilter: "blur(10px)",
+                display: "flex",
+                flexDirection: "column",
+                gap: "7px",
+              }}
+            >
+              <span style={{ fontSize: "10px", color: "#999", letterSpacing: "0.06em" }}>AUDIO CHECK</span>
+              <AudioMeter
+                label="You"
+                track={micOn ? localMicTrack : null}
+                missingNote={!localMicTrack ? "mic not started" : "muted"}
+              />
+              <AudioMeter
+                label={remoteRole}
+                track={remoteUsers[0]?.audioTrack}
+                missingNote={remoteUsers.length === 0 ? "not joined" : "not sending audio"}
+              />
+            </div>
+          </div>
+
+          {/* Waiting Status Pill when no remote participant is connected */}
+          {!hasRemoteParticipants && (
             <div
               style={{
                 position: "absolute",
                 top: 20,
                 left: "50%",
                 transform: "translateX(-50%)",
-                zIndex: 15,
+                zIndex: 20,
                 background: "rgba(0,0,0,0.72)",
                 backdropFilter: "blur(10px)",
                 color: "#fff",
@@ -1320,6 +1492,7 @@ export default function VideoCallRoom({
                 fontWeight: 500,
                 whiteSpace: "nowrap",
                 maxWidth: "calc(100% - 32px)",
+                pointerEvents: "none",
               }}
             >
               <span
@@ -1338,164 +1511,181 @@ export default function VideoCallRoom({
                   ? `Waiting for ${remoteDisplayName} to join...`
                   : "Connecting to the consultation room..."}
               </span>
-              <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
             </div>
+          )}
 
+          {/* Autoplay blocked overlay */}
+          {autoplayBlocked && (
+            <div
+              onClick={() => {
+                setAutoplayBlocked(false);
+                remoteUsers.forEach((u) => {
+                  try {
+                    u.audioTrack?.play();
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }}
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 60,
+                background: "rgba(0,0,0,0.75)",
+                backdropFilter: "blur(4px)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ textAlign: "center", color: "#fff", padding: "32px" }}>
+                <Volume2 size={44} style={{ marginBottom: "16px" }} />
+                <h3 style={{ fontSize: "20px", marginBottom: "10px", color: "#fff" }}>Tap to enable sound</h3>
+                <p style={{ color: "#bbb", fontSize: "14px", maxWidth: "340px", lineHeight: 1.6 }}>
+                  Your browser blocked audio until you interact with the page. Tap anywhere to hear {remoteDisplayName}.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Bottom Controls */}
+          <div
+            style={{
+              position: "absolute",
+              bottom: 26,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 25,
+              display: "flex",
+              gap: "20px",
+              background: "rgba(0,0,0,0.8)",
+              padding: "14px 30px",
+              borderRadius: "50px",
+              backdropFilter: "blur(10px)",
+              border: "1px solid rgba(255,255,255,0.12)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => void handleToggleMic()}
+              title={micOn && localMicTrack ? "Mute" : "Unmute"}
+              style={{
+                width: 52,
+                height: 52,
+                borderRadius: "50%",
+                border: "none",
+                background: micOn && localMicTrack ? "rgba(255,255,255,0.12)" : "#ff4444",
+                color: "white",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                transition: "0.2s",
+              }}
+            >
+              {micOn && localMicTrack ? <Mic size={24} /> : <MicOff size={24} />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleCamera()}
+              title={cameraOn && localCameraTrack ? "Turn camera off" : "Turn camera on"}
+              style={{
+                width: 52,
+                height: 52,
+                borderRadius: "50%",
+                border: "none",
+                background: cameraOn && localCameraTrack ? "rgba(255,255,255,0.12)" : "#ff4444",
+                color: "white",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                transition: "0.2s",
+              }}
+            >
+              {cameraOn && localCameraTrack ? <Video size={24} /> : <VideoOff size={24} />}
+            </button>
+
+            <div style={{ width: "1px", height: "52px", background: "rgba(255,255,255,0.2)" }} />
+
+            <button
+              type="button"
+              onClick={() => void handleEndCall()}
+              title="End call"
+              style={{
+                width: 52,
+                height: 52,
+                borderRadius: "50%",
+                border: "none",
+                background: "#ff4444",
+                color: "white",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                transition: "0.2s",
+              }}
+            >
+              <PhoneOff size={24} />
+            </button>
+          </div>
+
+          {/* Time Up Overlay */}
+          {isTimeUp && (
             <div
               style={{
                 position: "absolute",
-                bottom: 120,
-                left: 16,
-                zIndex: 10,
-                background: "rgba(0,0,0,0.65)",
-                color: "white",
-                padding: "6px 16px",
-                borderRadius: "20px",
-                fontSize: "14px",
-                fontWeight: 600,
+                inset: 0,
+                zIndex: 50,
+                background: "rgba(0,0,0,0.7)",
+                backdropFilter: "blur(4px)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
-              You
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Controls */}
-      <div
-        style={{
-          position: "absolute",
-          bottom: 26,
-          left: "50%",
-          transform: "translateX(-50%)",
-          zIndex: 25,
-          display: "flex",
-          gap: "20px",
-          background: "rgba(0,0,0,0.8)",
-          padding: "14px 30px",
-          borderRadius: "50px",
-          backdropFilter: "blur(10px)",
-          border: "1px solid rgba(255,255,255,0.12)",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => void handleToggleMic()}
-          title={micOn && localMicTrack ? "Mute" : "Unmute"}
-          style={{
-            width: 52,
-            height: 52,
-            borderRadius: "50%",
-            border: "none",
-            background: micOn && localMicTrack ? "rgba(255,255,255,0.12)" : "#ff4444",
-            color: "white",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            transition: "0.2s",
-          }}
-        >
-          {micOn && localMicTrack ? <Mic size={24} /> : <MicOff size={24} />}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void handleToggleCamera()}
-          title={cameraOn && localCameraTrack ? "Turn camera off" : "Turn camera on"}
-          style={{
-            width: 52,
-            height: 52,
-            borderRadius: "50%",
-            border: "none",
-            background: cameraOn && localCameraTrack ? "rgba(255,255,255,0.12)" : "#ff4444",
-            color: "white",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            transition: "0.2s",
-          }}
-        >
-          {cameraOn && localCameraTrack ? <Video size={24} /> : <VideoOff size={24} />}
-        </button>
-
-        <div style={{ width: "1px", height: "52px", background: "rgba(255,255,255,0.2)" }} />
-
-        <button
-          type="button"
-          onClick={() => void handleEndCall()}
-          title="End call"
-          style={{
-            width: 52,
-            height: 52,
-            borderRadius: "50%",
-            border: "none",
-            background: "#ff4444",
-            color: "white",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            transition: "0.2s",
-          }}
-        >
-          <PhoneOff size={24} />
-        </button>
-      </div>
-
-      {/* Time Up Overlay */}
-      {isTimeUp && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 50,
-            background: "rgba(0,0,0,0.7)",
-            backdropFilter: "blur(4px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div
-            style={{
-              background: "white",
-              padding: "clamp(20px, 6vw, 40px)",
-              margin: "0 16px",
-              borderRadius: "24px",
-              textAlign: "center",
-              maxWidth: "440px",
-              boxShadow: "0 20px 40px rgba(0,0,0,0.3)",
-            }}
-          >
-            <h2 style={{ fontSize: "28px", marginBottom: "16px", color: "#222", fontFamily: "var(--font-playfair)" }}>
-              Time&apos;s Up!
-            </h2>
-            <p style={{ color: "#666", marginBottom: "32px", fontSize: "16px", lineHeight: "1.6" }}>
-              Your 30-minute consultation has ended. Would you like to extend the call for another 30 minutes?
-            </p>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "16px", justifyContent: "center" }}>
-              <button
-                type="button"
-                onClick={() => void handleEndCall()}
-                className="btn"
-                style={{ background: "#f5f5f5", color: "#333", padding: "14px 24px", fontWeight: 600 }}
+              <div
+                style={{
+                  background: "white",
+                  padding: "clamp(20px, 6vw, 40px)",
+                  margin: "0 16px",
+                  borderRadius: "24px",
+                  textAlign: "center",
+                  maxWidth: "440px",
+                  boxShadow: "0 20px 40px rgba(0,0,0,0.3)",
+                }}
               >
-                End Call
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExtend()}
-                disabled={isExtending}
-                className="btn btn-primary"
-                style={{ padding: "14px 24px", fontWeight: 600 }}
-              >
-                {isExtending ? "Processing..." : "Extend 30 Mins (₹500)"}
-              </button>
+                <h2 style={{ fontSize: "28px", marginBottom: "16px", color: "#222", fontFamily: "var(--font-playfair)" }}>
+                  Time&apos;s Up!
+                </h2>
+                <p style={{ color: "#666", marginBottom: "32px", fontSize: "16px", lineHeight: "1.6" }}>
+                  Your 30-minute consultation has ended. Would you like to extend the call for another 30 minutes?
+                </p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "16px", justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleEndCall()}
+                    className="btn"
+                    style={{ background: "#f5f5f5", color: "#333", padding: "14px 24px", fontWeight: 600 }}
+                  >
+                    End Call
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExtend()}
+                    disabled={isExtending}
+                    className="btn btn-primary"
+                    style={{ padding: "14px 24px", fontWeight: 600 }}
+                  >
+                    {isExtending ? "Processing..." : "Extend 30 Mins (₹500)"}
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          )}
+        </>
       )}
     </div>
   );
