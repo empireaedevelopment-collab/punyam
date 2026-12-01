@@ -124,6 +124,16 @@ function describeDeviceError(error: unknown, device: "camera" | "microphone"): s
   return `Could not start your ${device}.`;
 }
 
+/** Turns a local <video>.play() rejection into a clear recoverable error message. */
+function describePlaybackError(error: unknown): string {
+  const errObj = error as { name?: string; message?: string } | null;
+  const haystack = `${errObj?.name ?? ""} ${errObj?.message ?? ""}`.toUpperCase();
+  if (haystack.includes("NOTALLOWED") || haystack.includes("AUTOPLAY")) {
+    return "Your browser blocked local camera preview playback. Click Retry Camera to resume your video.";
+  }
+  return "Local camera preview playback failed. Click Retry Camera to restart your camera.";
+}
+
 /**
  * Selects a real physical camera when multiple devices exist on a laptop,
  * avoiding virtual/IR cameras that often output solid black frames by default.
@@ -132,7 +142,9 @@ const VIRTUAL_OR_IR_CAMERA_RE = /virtual|obs|snap|infrared|\bir\b|depth|droidcam
 
 async function listAvailableCameras(): Promise<MediaDeviceInfo[]> {
   try {
-    const cams = await AgoraRTC.getCameras();
+    // Pass skipPermissionCheck=true so Agora enumerates devices without opening
+    // and immediately stopping a temporary getUserMedia() camera stream first.
+    const cams = await AgoraRTC.getCameras(true);
     return Array.isArray(cams) ? cams.filter((d) => Boolean(d?.deviceId)) : [];
   } catch {
     return [];
@@ -159,19 +171,34 @@ function LocalCameraCanvas({
   track,
   syncKey,
   onFrameHealth,
+  onPlaybackError,
 }: {
   track: LocalVideoTrackLike;
   syncKey: string;
   onFrameHealth?: (report: FrameHealthReport) => void;
+  onPlaybackError?: (message: string | null) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fallbackHostRef = useRef<HTMLDivElement | null>(null);
   const onFrameHealthRef = useRef(onFrameHealth);
+  const onPlaybackErrorRef = useRef(onPlaybackError);
+  const isCanvasMountedRef = useRef(true);
   const [useAgoraFallback, setUseAgoraFallback] = useState(false);
+
+  useEffect(() => {
+    isCanvasMountedRef.current = true;
+    return () => {
+      isCanvasMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     onFrameHealthRef.current = onFrameHealth;
   }, [onFrameHealth]);
+
+  useEffect(() => {
+    onPlaybackErrorRef.current = onPlaybackError;
+  }, [onPlaybackError]);
 
   const attachLiveStream = useCallback(() => {
     const videoEl = videoRef.current;
@@ -196,7 +223,34 @@ function LocalCameraCanvas({
     videoEl.muted = true;
     videoEl.playsInline = true;
     if (videoEl.paused) {
-      void videoEl.play().catch(() => {});
+      try {
+        const playPromise = videoEl.play();
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise.then(
+            () => {
+              if (!isCanvasMountedRef.current || videoRef.current !== videoEl) return;
+              onPlaybackErrorRef.current?.(null);
+            },
+            (err: unknown) => {
+              if (!isCanvasMountedRef.current || videoRef.current !== videoEl) return;
+              const errName = (err as { name?: string } | null)?.name;
+              // Ignore AbortError only if playback has already resumed cleanly
+              if (errName === "AbortError" && !videoEl.paused) {
+                return;
+              }
+              console.error("Local camera video.play() failed:", err);
+              onPlaybackErrorRef.current?.(describePlaybackError(err));
+            }
+          );
+        } else {
+          onPlaybackErrorRef.current?.(null);
+        }
+      } catch (err) {
+        console.error("Local camera video.play() threw:", err);
+        onPlaybackErrorRef.current?.(describePlaybackError(err));
+      }
+    } else {
+      onPlaybackErrorRef.current?.(null);
     }
     return true;
   }, [track]);
@@ -216,10 +270,14 @@ function LocalCameraCanvas({
     const ensurePlaying = () => {
       attachLiveStream();
     };
+    const handlePlaying = () => {
+      onPlaybackErrorRef.current?.(null);
+    };
 
     videoEl.addEventListener("loadedmetadata", ensurePlaying);
     videoEl.addEventListener("canplay", ensurePlaying);
     videoEl.addEventListener("pause", ensurePlaying);
+    videoEl.addEventListener("playing", handlePlaying);
     const resumeTimer = setTimeout(ensurePlaying, 300);
 
     return () => {
@@ -227,6 +285,7 @@ function LocalCameraCanvas({
       videoEl.removeEventListener("loadedmetadata", ensurePlaying);
       videoEl.removeEventListener("canplay", ensurePlaying);
       videoEl.removeEventListener("pause", ensurePlaying);
+      videoEl.removeEventListener("playing", handlePlaying);
       videoEl.srcObject = null;
     };
   }, [track, attachLiveStream]);
@@ -327,8 +386,10 @@ function LocalCameraCanvas({
     if (!el || !track) return;
     try {
       track.play(el, { fit: "cover", mirror: true });
+      onPlaybackErrorRef.current?.(null);
     } catch (err) {
       console.error("Failed to play Agora local video track:", err);
+      onPlaybackErrorRef.current?.(describePlaybackError(err));
     }
     return () => {
       const stillOwnsPlayer = Boolean(el.querySelector("video"));
@@ -510,6 +571,7 @@ export default function VideoCallRoom({
   const publishingTrackIdsRef = useRef<Set<string>>(new Set());
   const triedNativeCameraFallbackRef = useRef(false);
   const triedBlackCameraIdsRef = useRef<Set<string>>(new Set());
+  const cameraRetryInFlightRef = useRef(false);
   const cameraRunIdRef = useRef(0);
   const micRunIdRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -519,7 +581,9 @@ export default function VideoCallRoom({
   const [localCameraTrack, setLocalCameraTrack] = useState<LocalVideoTrackLike | null>(null);
   const [localMicTrack, setLocalMicTrack] = useState<IMicrophoneAudioTrack | null>(null);
   const [cameraLoading, setCameraLoading] = useState(true);
+  const [cameraRetrying, setCameraRetrying] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraPlaybackError, setCameraPlaybackError] = useState<string | null>(null);
   const [cameraBlackWarning, setCameraBlackWarning] = useState<string | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
   const [availableCameras, setAvailableCameras] = useState<MediaDeviceInfo[]>([]);
@@ -662,6 +726,7 @@ export default function VideoCallRoom({
         if (isMountedRef.current) {
           setLocalCameraTrack(null);
           setCameraBlackWarning(null);
+          setCameraPlaybackError(null);
           setCameraError("Your camera stopped or was disconnected. Click Retry Camera to reconnect.");
         }
       };
@@ -679,7 +744,7 @@ export default function VideoCallRoom({
       setLocalCameraTrack(track);
       setCameraOn(true);
       setCameraError(null);
-      setCameraBlackWarning(null);
+      setCameraPlaybackError(null);
       setLocalVideoSyncTick((n) => n + 1);
 
       const cams = await listAvailableCameras();
@@ -765,7 +830,7 @@ export default function VideoCallRoom({
     const runId = ++cameraRunIdRef.current;
     setCameraLoading(true);
     setCameraError(null);
-    setCameraBlackWarning(null);
+    setCameraPlaybackError(null);
     if (!preferredDeviceOverride) {
       triedNativeCameraFallbackRef.current = false;
       triedBlackCameraIdsRef.current.clear();
@@ -935,6 +1000,30 @@ export default function VideoCallRoom({
     },
     [activeCameraId, availableCameras, initCameraTrack, initNativeFallbackCameraTrack]
   );
+
+  const handleLocalPlaybackError = useCallback((message: string | null) => {
+    if (isMountedRef.current) {
+      setCameraPlaybackError(message);
+    }
+  }, []);
+
+  // Deduplicated retry handler used by cameraError, cameraBlackWarning, and playback error UIs.
+  // Disposes the failed/stalled track, recreates a fresh track, attaches it to the persistent
+  // preview, and publishes it if already connected. Leaves cameraBlackWarning intact until
+  // handleLocalFrameHealth verifies non-black frames from the replacement camera.
+  const handleRetryCamera = useCallback(async () => {
+    if (cameraRetryInFlightRef.current) return;
+    cameraRetryInFlightRef.current = true;
+    setCameraRetrying(true);
+    try {
+      await initCameraTrack();
+    } finally {
+      cameraRetryInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setCameraRetrying(false);
+      }
+    }
+  }, [initCameraTrack]);
 
   const initMicTrack = useCallback(async (): Promise<IMicrophoneAudioTrack | null> => {
     const runId = ++micRunIdRef.current;
@@ -1284,7 +1373,7 @@ export default function VideoCallRoom({
       if (isMountedRef.current) {
         setActiveCameraId(nextCam.deviceId);
         setCameraError(null);
-        setCameraBlackWarning(null);
+        setCameraPlaybackError(null);
         setLocalVideoSyncTick((n) => n + 1);
       }
     } catch (err) {
@@ -1417,14 +1506,21 @@ export default function VideoCallRoom({
 
   // Never hide cameraError behind remoteMicOff — show all active warnings clearly.
   const activeWarnings = useMemo(() => {
-    const warnings: string[] = [];
-    if (joinError) warnings.push(joinError);
-    if (micError) warnings.push(micError);
-    if (cameraError) warnings.push(cameraError);
-    if (cameraBlackWarning && !cameraError) warnings.push(cameraBlackWarning);
-    if (remoteMicOff) warnings.push(`${remoteDisplayName}'s microphone is off - they cannot be heard.`);
+    const warnings: Array<{ text: string; recoverableCamera?: boolean; tone?: "error" | "warning" }> = [];
+    if (joinError) warnings.push({ text: joinError, tone: "error" });
+    if (micError) warnings.push({ text: micError, tone: "error" });
+    if (cameraError) warnings.push({ text: cameraError, tone: "error" });
+    if (cameraPlaybackError && !cameraError) {
+      warnings.push({ text: cameraPlaybackError, recoverableCamera: true, tone: "error" });
+    }
+    if (cameraBlackWarning && !cameraError) {
+      warnings.push({ text: cameraBlackWarning, recoverableCamera: true, tone: "warning" });
+    }
+    if (remoteMicOff) {
+      warnings.push({ text: `${remoteDisplayName}'s microphone is off - they cannot be heard.`, tone: "error" });
+    }
     return warnings;
-  }, [joinError, micError, cameraError, cameraBlackWarning, remoteMicOff, remoteDisplayName]);
+  }, [joinError, micError, cameraError, cameraPlaybackError, cameraBlackWarning, remoteMicOff, remoteDisplayName]);
 
   // Token error screen
   if (tokenState.status === "error") {
@@ -1658,6 +1754,7 @@ export default function VideoCallRoom({
             track={localCameraTrack}
             syncKey={`${hasEntered}-${isLocalThumbnail}-${isConnected}-${activeCameraId}-${localVideoSyncTick}`}
             onFrameHealth={handleLocalFrameHealth}
+            onPlaybackError={handleLocalPlaybackError}
           />
         ) : (
           <div
@@ -1717,7 +1814,8 @@ export default function VideoCallRoom({
                 {cameraError && (
                   <button
                     type="button"
-                    onClick={() => void initCameraTrack()}
+                    onClick={() => void handleRetryCamera()}
+                    disabled={cameraRetrying || cameraLoading}
                     style={{
                       marginTop: isLocalThumbnail ? "2px" : "6px",
                       display: "inline-flex",
@@ -1730,10 +1828,11 @@ export default function VideoCallRoom({
                       border: "1px solid rgba(255,255,255,0.24)",
                       fontSize: isLocalThumbnail ? "11px" : "13px",
                       fontWeight: 600,
-                      cursor: "pointer",
+                      cursor: cameraRetrying || cameraLoading ? "not-allowed" : "pointer",
+                      opacity: cameraRetrying || cameraLoading ? 0.65 : 1,
                     }}
                   >
-                    <RefreshCw size={isLocalThumbnail ? 12 : 14} /> Retry Camera
+                    <RefreshCw size={isLocalThumbnail ? 12 : 14} /> {cameraRetrying ? "Retrying..." : "Retry Camera"}
                   </button>
                 )}
               </>
@@ -1854,6 +1953,48 @@ export default function VideoCallRoom({
                 <span>{micError}</span>
               </div>
             )}
+            {cameraPlaybackError && !cameraError && (
+              <div
+                style={{
+                  background: "rgba(220,38,38,0.92)",
+                  color: "#fff",
+                  padding: "8px 14px",
+                  borderRadius: "12px",
+                  fontSize: "12.5px",
+                  display: "flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  maxWidth: "min(540px, 100%)",
+                  pointerEvents: "auto",
+                }}
+              >
+                <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                <span style={{ flex: "1 1 220px" }}>{cameraPlaybackError}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleRetryCamera()}
+                  disabled={cameraRetrying || cameraLoading}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "5px 11px",
+                    borderRadius: "8px",
+                    background: "rgba(255,255,255,0.2)",
+                    color: "#fff",
+                    border: "1px solid rgba(255,255,255,0.35)",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: cameraRetrying || cameraLoading ? "not-allowed" : "pointer",
+                    opacity: cameraRetrying || cameraLoading ? 0.65 : 1,
+                    flexShrink: 0,
+                  }}
+                >
+                  <RefreshCw size={12} /> {cameraRetrying ? "Retrying..." : "Retry Camera"}
+                </button>
+              </div>
+            )}
             {cameraBlackWarning && !cameraError && (
               <div
                 style={{
@@ -1864,12 +2005,36 @@ export default function VideoCallRoom({
                   fontSize: "12.5px",
                   display: "flex",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: "8px",
-                  maxWidth: "min(520px, 100%)",
+                  maxWidth: "min(540px, 100%)",
+                  pointerEvents: "auto",
                 }}
               >
                 <AlertTriangle size={15} style={{ flexShrink: 0 }} />
-                <span>{cameraBlackWarning}</span>
+                <span style={{ flex: "1 1 220px" }}>{cameraBlackWarning}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleRetryCamera()}
+                  disabled={cameraRetrying || cameraLoading}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "5px 11px",
+                    borderRadius: "8px",
+                    background: "rgba(255,255,255,0.2)",
+                    color: "#fff",
+                    border: "1px solid rgba(255,255,255,0.35)",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: cameraRetrying || cameraLoading ? "not-allowed" : "pointer",
+                    opacity: cameraRetrying || cameraLoading ? 0.65 : 1,
+                    flexShrink: 0,
+                  }}
+                >
+                  <RefreshCw size={12} /> {cameraRetrying ? "Retrying..." : "Retry Camera"}
+                </button>
               </div>
             )}
           </div>
@@ -1992,21 +2157,47 @@ export default function VideoCallRoom({
 
             {activeWarnings.map((warning) => (
               <div
-                key={warning}
+                key={warning.text}
                 style={{
-                  background: "rgba(255,68,68,0.9)",
+                  background: warning.tone === "warning" ? "rgba(217,119,6,0.92)" : "rgba(255,68,68,0.9)",
                   padding: "10px 16px",
                   borderRadius: "16px",
                   color: "white",
                   display: "flex",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: "8px",
                   fontSize: "13px",
-                  maxWidth: "min(520px, 100%)",
+                  maxWidth: "min(540px, 100%)",
+                  ...(warning.recoverableCamera ? { pointerEvents: "auto" } : {}),
                 }}
               >
                 <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-                <span>{warning}</span>
+                <span style={{ flex: "1 1 220px" }}>{warning.text}</span>
+                {warning.recoverableCamera && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRetryCamera()}
+                    disabled={cameraRetrying || cameraLoading}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "5px 11px",
+                      borderRadius: "8px",
+                      background: "rgba(255,255,255,0.2)",
+                      color: "#fff",
+                      border: "1px solid rgba(255,255,255,0.35)",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: cameraRetrying || cameraLoading ? "not-allowed" : "pointer",
+                      opacity: cameraRetrying || cameraLoading ? 0.65 : 1,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <RefreshCw size={12} /> {cameraRetrying ? "Retrying..." : "Retry Camera"}
+                  </button>
+                )}
               </div>
             ))}
 
