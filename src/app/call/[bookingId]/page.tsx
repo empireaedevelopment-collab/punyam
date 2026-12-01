@@ -11,7 +11,7 @@ const API_PROXY_BASE = "/api/backend";
 const VideoCallRoom = dynamic(() => import("../../../components/VideoCallRoom"), {
   ssr: false,
   loading: () => (
-    <div style={{ height: '75vh', width: '100%', background: '#111', borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
+    <div style={{ position: 'fixed', inset: 0, height: '100dvh', width: '100vw', background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', zIndex: 1100 }}>
       Loading Video Interface...
     </div>
   )
@@ -238,32 +238,17 @@ export default function CallPage({ params }: { params: Promise<{ bookingId: stri
   }
 
   return (
-    <div className="container section-padding" style={{ marginTop: '80px', minHeight: '80vh' }}>
-      <div style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ fontSize: '28px', fontFamily: 'var(--font-playfair)', marginBottom: '4px' }}>Consultation Room</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Booking Reference: {bookingId}</p>
-          {/* Both sides must show the same room for the call to connect. */}
-          <p style={{ color: 'var(--text-muted)', fontSize: '12px', opacity: 0.7 }}>Room: {gate.channelName}</p>
-          {gate.channelName !== gate.expectedChannel && (
-            <p style={{ color: '#b45309', fontSize: '12px', marginTop: '6px', maxWidth: '620px', lineHeight: 1.5 }}>
-              This booking has more than one video session on the server, so we were
-              given an older room. The astrologer must join the row whose channel is
-              exactly <strong>{gate.channelName}</strong> — not <strong>{gate.expectedChannel}</strong>.
-              Ask the backend team to remove the duplicate sessions for this booking.
-            </p>
-          )}
-        </div>
-        <div style={{ background: '#f5f5f5', padding: '8px 16px', borderRadius: '20px', fontSize: '13px', fontWeight: 600, color: 'var(--primary-color)' }}>
-          Secured by Agora
-        </div>
-      </div>
-
-      {/*
-        This renders our fully client-side Video Component.
-        The channel comes from the backend's video session so the customer and
-        the astrologer land in the exact same private room.
-      */}
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        width: "100vw",
+        height: "100dvh",
+        backgroundColor: "#111",
+        zIndex: 1100,
+        overflow: "hidden",
+      }}
+    >
       <VideoCallRoom
         channelName={gate.channelName}
         appId={appId}

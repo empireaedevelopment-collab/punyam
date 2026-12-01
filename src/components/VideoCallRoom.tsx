@@ -22,9 +22,18 @@ import {
   Volume2,
   RefreshCw,
   SwitchCamera,
+  QrCode,
+  Copy,
+  Check,
+  ArrowLeft,
 } from "lucide-react";
+import { buildUpiPaymentUri, generateQrMatrix } from "../lib/upi-qr";
 
-const CALL_DURATION_SECONDS = 30 * 60;
+const CALL_DURATION_SECONDS = 20 * 60;
+const EXTEND_AMOUNT_INR = 500;
+const EXTEND_DURATION_MINUTES = 20;
+const EXTEND_UPI_ID = (process.env.NEXT_PUBLIC_UPI_ID || "punyam@upi").trim();
+const EXTEND_PAYEE_NAME = (process.env.NEXT_PUBLIC_UPI_PAYEE_NAME || "Punyam Store").trim();
 
 type TokenState =
   | { status: "loading" }
@@ -44,6 +53,7 @@ export interface VideoCallRoomProps {
   appId: string;
   remoteRole?: "Astrologer" | "Client";
   remoteName?: string;
+  maxDurationSeconds?: number;
 }
 
 interface RazorpayWindow extends Window {
@@ -494,57 +504,6 @@ function VideoTrackCanvas({
   );
 }
 
-/**
- * Live audio level meter using Agora track.getVolumeLevel() directly.
- */
-function AudioMeter({
-  label,
-  track,
-  missingNote,
-}: {
-  label: string;
-  track: IMicrophoneAudioTrack | IRemoteAudioTrack | null | undefined;
-  missingNote: string;
-}) {
-  const [level, setLevel] = useState(0);
-
-  useEffect(() => {
-    if (!track) return;
-    const interval = setInterval(() => {
-      try {
-        setLevel(track.getVolumeLevel());
-      } catch {
-        setLevel(0);
-      }
-    }, 250);
-    return () => clearInterval(interval);
-  }, [track]);
-
-  const pct = track ? Math.max(0, Math.min(100, Math.round(level * 250))) : 0;
-
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#ddd" }}>
-      <span style={{ width: "66px", flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {label}
-      </span>
-      {track ? (
-        <div style={{ width: "80px", height: "6px", background: "rgba(255,255,255,0.15)", borderRadius: "3px", overflow: "hidden" }}>
-          <div
-            style={{
-              width: `${pct}%`,
-              height: "100%",
-              background: pct > 4 ? "#8ba145" : "#666",
-              transition: "width 0.1s linear",
-            }}
-          />
-        </div>
-      ) : (
-        <span style={{ color: "#ff8a8a" }}>{missingNote}</span>
-      )}
-    </div>
-  );
-}
-
 function snapshotRemoteUsers(client: IAgoraRTCClient): RemoteParticipant[] {
   return client.remoteUsers.map((u: IAgoraRTCRemoteUser) => ({
     uid: u.uid,
@@ -560,8 +519,11 @@ export default function VideoCallRoom({
   appId,
   remoteRole = "Astrologer",
   remoteName,
+  maxDurationSeconds = CALL_DURATION_SECONDS,
 }: VideoCallRoomProps) {
   const remoteDisplayName = remoteName && remoteName.trim() ? remoteName.trim() : remoteRole;
+  const isAstrologer = remoteRole === "Client";
+  const sessionDurationSeconds = maxDurationSeconds > 0 ? maxDurationSeconds : CALL_DURATION_SECONDS;
 
   const clientRef = useRef<IAgoraRTCClient | null>(null);
   const cameraTrackRef = useRef<LocalVideoTrackLike | null>(null);
@@ -601,10 +563,29 @@ export default function VideoCallRoom({
   const [remoteUsers, setRemoteUsers] = useState<RemoteParticipant[]>([]);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
-  // Timer logic (30 minutes)
-  const [timeLeft, setTimeLeft] = useState(CALL_DURATION_SECONDS);
+  // Timer logic: counts UP from 00:00 to 20:00 and disconnects Agora when reached
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [isExtending, setIsExtending] = useState(false);
-  const isTimeUp = timeLeft === 0;
+  const [showExtendPayment, setShowExtendPayment] = useState(false);
+  const [paymentRef, setPaymentRef] = useState("");
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const isTimeUp = elapsedSeconds >= sessionDurationSeconds;
+
+  const razorpayKey = (process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "").trim();
+  const hasRazorpayKey = Boolean(razorpayKey && razorpayKey !== "rzp_test_xxxxxxxxxxxx");
+
+  const upiPaymentUri = useMemo(
+    () =>
+      buildUpiPaymentUri({
+        upiId: EXTEND_UPI_ID,
+        payeeName: EXTEND_PAYEE_NAME,
+        amountInr: EXTEND_AMOUNT_INR,
+        note: `Punyam ${EXTEND_DURATION_MINUTES} Min Call Extension`,
+      }),
+    []
+  );
+  const upiQrMatrix = useMemo(() => generateQrMatrix(upiPaymentUri), [upiPaymentUri]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1206,7 +1187,7 @@ export default function VideoCallRoom({
   const tokenAppId = tokenState.status === "ready" ? tokenState.appId : appId.trim();
 
   useEffect(() => {
-    if (!hasEntered || !tokenValue || !tokenAppId) return;
+    if (!hasEntered || !tokenValue || !tokenAppId || isTimeUp) return;
 
     let cancelled = false;
     const publishingSet = publishingTrackIdsRef.current;
@@ -1316,13 +1297,25 @@ export default function VideoCallRoom({
       publishingSet.clear();
       setIsConnected(false);
       setRemoteUsers([]);
+      try {
+        client.remoteUsers.forEach((u) => {
+          try {
+            u.audioTrack?.stop();
+            u.videoTrack?.stop();
+          } catch {
+            // Ignore stop errors during disconnect
+          }
+        });
+      } catch {
+        // Ignore remote user iteration errors
+      }
       client.removeAllListeners();
       if (clientRef.current === client) {
         clientRef.current = null;
       }
       void client.leave().catch(() => {});
     };
-  }, [hasEntered, tokenValue, tokenUid, tokenAppId, channelName, publishPendingTracks]);
+  }, [hasEntered, tokenValue, tokenUid, tokenAppId, channelName, isTimeUp, publishPendingTracks]);
 
   // If local tracks finish creating or are re-enabled AFTER joining, publish them safely
   useEffect(() => {
@@ -1406,20 +1399,41 @@ export default function VideoCallRoom({
     }
   }, [cameraOn, initCameraTrack, publishPendingTracks]);
 
-  // Timer countdown - starts once connected
+  // Timer count-up from 00:00 to 20:00 - starts once connected and disconnects at 20:00
   useEffect(() => {
     if (!isConnected || isTimeUp) return;
     const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      setElapsedSeconds((prev) => (prev < sessionDurationSeconds ? prev + 1 : sessionDurationSeconds));
     }, 1000);
     return () => clearInterval(timer);
-  }, [isConnected, isTimeUp]);
+  }, [isConnected, isTimeUp, sessionDurationSeconds]);
 
   const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m}:${s < 10 ? "0" : ""}${s}`;
+    const clamped = Math.max(0, Math.min(seconds, sessionDurationSeconds));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s}`;
   };
+
+  const resumeExtendedCall = useCallback(() => {
+    setShowExtendPayment(false);
+    setPaymentError(null);
+    setPaymentRef("");
+    setIsExtending(false);
+    setElapsedSeconds(0);
+  }, []);
+
+  const handleCopyUpi = useCallback(() => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(EXTEND_UPI_ID).then(() => {
+        if (!isMountedRef.current) return;
+        setCopiedUpi(true);
+        setTimeout(() => {
+          if (isMountedRef.current) setCopiedUpi(false);
+        }, 2000);
+      }).catch(() => {});
+    }
+  }, []);
 
   const loadRazorpayScript = (): Promise<boolean> => {
     return new Promise((resolve) => {
@@ -1457,38 +1471,44 @@ export default function VideoCallRoom({
     window.location.href = "/";
   }, []);
 
-  const handleExtend = async () => {
+  const handleRazorpayExtend = async () => {
     setIsExtending(true);
+    setPaymentError(null);
     try {
       const orderRes = await fetch("/api/razorpay/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: 500, bookingId: `EXT_${channelName}` }),
+        body: JSON.stringify({ amount: EXTEND_AMOUNT_INR, bookingId: `EXT_${channelName}_${Date.now()}` }),
       });
-      const orderData = await orderRes.json();
-      if (!orderRes.ok) throw new Error("Payment order failed");
+      const orderData = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok) {
+        throw new Error(
+          typeof orderData.error === "string" && orderData.error
+            ? orderData.error
+            : "Could not start online checkout. You can still pay via the UPI QR code above."
+        );
+      }
 
       const loaded = await loadRazorpayScript();
-      if (!loaded) throw new Error("Failed to load Razorpay.");
+      if (!loaded) throw new Error("Failed to load Razorpay. Please use the UPI QR code above.");
 
       const RazorpayCtor = (window as RazorpayWindow).Razorpay;
-      if (!RazorpayCtor) throw new Error("Razorpay unavailable.");
+      if (!RazorpayCtor) throw new Error("Razorpay checkout is unavailable. Please use the UPI QR code above.");
 
       const options = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
+        key: razorpayKey,
         amount: orderData.amount,
         currency: orderData.currency,
         name: "Punyam Consultation",
-        description: "30 Mins Call Extension",
+        description: `${EXTEND_DURATION_MINUTES} Mins Call Extension`,
         order_id: orderData.orderId,
         theme: { color: "#8ba145" },
         handler: function () {
-          setTimeLeft(CALL_DURATION_SECONDS);
-          setIsExtending(false);
+          resumeExtendedCall();
         },
         modal: {
           ondismiss: function () {
-            setIsExtending(false);
+            if (isMountedRef.current) setIsExtending(false);
           },
         },
       };
@@ -1496,9 +1516,15 @@ export default function VideoCallRoom({
       const rzp = new RazorpayCtor(options);
       rzp.open();
     } catch (err) {
-      console.error("Call extension failed", err);
-      alert("Could not process extension. Ending call.");
-      void handleEndCall();
+      console.error("Call extension payment failed:", err);
+      if (isMountedRef.current) {
+        setPaymentError(
+          err instanceof Error
+            ? err.message
+            : "Online payment failed. Please pay using the UPI QR code above."
+        );
+        setIsExtending(false);
+      }
     }
   };
 
@@ -1528,9 +1554,9 @@ export default function VideoCallRoom({
       <div
         style={{
           width: "100%",
-          minHeight: "75vh",
+          height: "100%",
+          minHeight: "100%",
           background: "#111",
-          borderRadius: "16px",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -1605,12 +1631,11 @@ export default function VideoCallRoom({
       style={{
         position: "relative",
         width: "100%",
-        height: "75vh",
-        minHeight: "480px",
+        height: "100%",
+        minHeight: "100%",
         backgroundColor: "#111",
-        borderRadius: "16px",
+        borderRadius: 0,
         overflow: "hidden",
-        boxShadow: "0 20px 40px rgba(0,0,0,0.2)",
       }}
     >
       <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
@@ -2149,9 +2174,19 @@ export default function VideoCallRoom({
                 backdropFilter: "blur(10px)",
               }}
             >
-              <Clock size={18} color={timeLeft < 300 ? "#ff4444" : "#fff"} />
-              <span style={{ fontWeight: 600, fontSize: "18px", color: timeLeft < 300 ? "#ff4444" : "white" }}>
-                {formatTime(timeLeft)}
+              <Clock
+                size={18}
+                color={sessionDurationSeconds - elapsedSeconds <= 180 ? "#ff4444" : "#fff"}
+              />
+              <span
+                data-testid="call-timer"
+                style={{
+                  fontWeight: 600,
+                  fontSize: "18px",
+                  color: sessionDurationSeconds - elapsedSeconds <= 180 ? "#ff4444" : "white",
+                }}
+              >
+                {formatTime(elapsedSeconds)}
               </span>
             </div>
 
@@ -2200,34 +2235,10 @@ export default function VideoCallRoom({
                 )}
               </div>
             ))}
-
-            <div
-              style={{
-                background: "rgba(0,0,0,0.6)",
-                padding: "10px 14px",
-                borderRadius: "12px",
-                backdropFilter: "blur(10px)",
-                display: "flex",
-                flexDirection: "column",
-                gap: "7px",
-              }}
-            >
-              <span style={{ fontSize: "10px", color: "#999", letterSpacing: "0.06em" }}>AUDIO CHECK</span>
-              <AudioMeter
-                label="You"
-                track={micOn ? localMicTrack : null}
-                missingNote={!localMicTrack ? "mic not started" : "muted"}
-              />
-              <AudioMeter
-                label={remoteRole}
-                track={remoteUsers[0]?.audioTrack}
-                missingNote={remoteUsers.length === 0 ? "not joined" : "not sending audio"}
-              />
-            </div>
           </div>
 
           {/* Waiting Status Pill when no remote participant is connected */}
-          {!hasRemoteParticipants && (
+          {!hasRemoteParticipants && !isTimeUp && (
             <div
               style={{
                 position: "absolute",
@@ -2387,56 +2398,348 @@ export default function VideoCallRoom({
             </button>
           </div>
 
-          {/* Time Up Overlay */}
+          {/* 20-Minute Disconnect & Role-Aware Extend / QR Payment Overlay */}
           {isTimeUp && (
             <div
+              data-testid="time-up-overlay"
               style={{
                 position: "absolute",
                 inset: 0,
                 zIndex: 50,
-                background: "rgba(0,0,0,0.7)",
-                backdropFilter: "blur(4px)",
+                background: "rgba(0,0,0,0.78)",
+                backdropFilter: "blur(6px)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                padding: "16px",
               }}
             >
               <div
                 style={{
                   background: "white",
-                  padding: "clamp(20px, 6vw, 40px)",
-                  margin: "0 16px",
+                  padding: "clamp(20px, 5vw, 32px)",
                   borderRadius: "24px",
                   textAlign: "center",
-                  maxWidth: "440px",
-                  boxShadow: "0 20px 40px rgba(0,0,0,0.3)",
+                  width: "100%",
+                  maxWidth: "430px",
+                  maxHeight: "calc(100dvh - 32px)",
+                  overflowY: "auto",
+                  boxShadow: "0 20px 45px rgba(0,0,0,0.35)",
+                  color: "#222",
                 }}
               >
-                <h2 style={{ fontSize: "28px", marginBottom: "16px", color: "#222", fontFamily: "var(--font-playfair)" }}>
-                  Time&apos;s Up!
-                </h2>
-                <p style={{ color: "#666", marginBottom: "32px", fontSize: "16px", lineHeight: "1.6" }}>
-                  Your 30-minute consultation has ended. Would you like to extend the call for another 30 minutes?
-                </p>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "16px", justifyContent: "center" }}>
-                  <button
-                    type="button"
-                    onClick={() => void handleEndCall()}
-                    className="btn"
-                    style={{ background: "#f5f5f5", color: "#333", padding: "14px 24px", fontWeight: 600 }}
-                  >
-                    End Call
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExtend()}
-                    disabled={isExtending}
-                    className="btn btn-primary"
-                    style={{ padding: "14px 24px", fontWeight: 600 }}
-                  >
-                    {isExtending ? "Processing..." : "Extend 30 Mins (₹500)"}
-                  </button>
-                </div>
+                {isAstrologer ? (
+                  <>
+                    <div
+                      style={{
+                        width: "56px",
+                        height: "56px",
+                        borderRadius: "50%",
+                        background: "rgba(139,161,69,0.14)",
+                        color: "#6d832e",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        margin: "0 auto 14px",
+                      }}
+                    >
+                      <Clock size={26} />
+                    </div>
+                    <h2 style={{ fontSize: "24px", marginBottom: "10px", color: "#222", fontFamily: "var(--font-playfair)" }}>
+                      20 Minutes Completed
+                    </h2>
+                    <p style={{ color: "#666", marginBottom: "24px", fontSize: "14.5px", lineHeight: "1.6" }}>
+                      The 20-minute consultation has disconnected. Once {remoteDisplayName} extends the session, tap Rejoin Call to continue.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", justifyContent: "center" }}>
+                      <button
+                        type="button"
+                        onClick={() => void handleEndCall()}
+                        className="btn"
+                        style={{ background: "#f3f4f6", color: "#333", padding: "12px 22px", fontWeight: 600, borderRadius: "10px", border: "none", cursor: "pointer" }}
+                      >
+                        End Call
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resumeExtendedCall}
+                        className="btn btn-primary"
+                        style={{ background: "#8ba145", color: "#fff", padding: "12px 22px", fontWeight: 600, borderRadius: "10px", border: "none", cursor: "pointer" }}
+                      >
+                        Rejoin Call (+{EXTEND_DURATION_MINUTES} Mins)
+                      </button>
+                    </div>
+                  </>
+                ) : !showExtendPayment ? (
+                  <>
+                    <div
+                      style={{
+                        width: "56px",
+                        height: "56px",
+                        borderRadius: "50%",
+                        background: "rgba(255,68,68,0.12)",
+                        color: "#dc2626",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        margin: "0 auto 14px",
+                      }}
+                    >
+                      <Clock size={26} />
+                    </div>
+                    <h2 style={{ fontSize: "24px", marginBottom: "10px", color: "#222", fontFamily: "var(--font-playfair)" }}>
+                      20 Minutes Completed
+                    </h2>
+                    <p style={{ color: "#666", marginBottom: "24px", fontSize: "14.5px", lineHeight: "1.6" }}>
+                      Your 20-minute consultation has disconnected. Pay to extend your call for another {EXTEND_DURATION_MINUTES} minutes.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", justifyContent: "center" }}>
+                      <button
+                        type="button"
+                        onClick={() => void handleEndCall()}
+                        className="btn"
+                        style={{ background: "#f3f4f6", color: "#333", padding: "12px 22px", fontWeight: 600, borderRadius: "10px", border: "none", cursor: "pointer" }}
+                      >
+                        End Call
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentError(null);
+                          setShowExtendPayment(true);
+                        }}
+                        className="btn btn-primary"
+                        style={{
+                          background: "#8ba145",
+                          color: "#fff",
+                          padding: "12px 22px",
+                          fontWeight: 600,
+                          borderRadius: "10px",
+                          border: "none",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "8px",
+                        }}
+                      >
+                        <QrCode size={17} /> Extend {EXTEND_DURATION_MINUTES} Mins (₹{EXTEND_AMOUNT_INR})
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div data-testid="extend-qr-payment-screen" style={{ textAlign: "center" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowExtendPayment(false);
+                          setPaymentError(null);
+                        }}
+                        style={{
+                          background: "#f3f4f6",
+                          color: "#333",
+                          border: "none",
+                          borderRadius: "8px",
+                          padding: "6px 10px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          fontSize: "12.5px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <ArrowLeft size={14} /> Back
+                      </button>
+                      <span
+                        style={{
+                          background: "rgba(139,161,69,0.16)",
+                          color: "#5c7021",
+                          padding: "4px 12px",
+                          borderRadius: "999px",
+                          fontSize: "12.5px",
+                          fontWeight: 700,
+                        }}
+                      >
+                        +{EXTEND_DURATION_MINUTES} Mins • ₹{EXTEND_AMOUNT_INR}
+                      </span>
+                    </div>
+
+                    <h2 style={{ fontSize: "21px", marginBottom: "4px", color: "#111", fontFamily: "var(--font-playfair)" }}>
+                      Scan QR to Extend Call
+                    </h2>
+                    <p style={{ color: "#666", fontSize: "13px", marginBottom: "14px", lineHeight: 1.45 }}>
+                      Scan with Google Pay, PhonePe, Paytm or any UPI app to pay <strong>₹{EXTEND_AMOUNT_INR}</strong>
+                    </p>
+
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        padding: "14px",
+                        borderRadius: "16px",
+                        border: "1.5px solid #e5e7eb",
+                        background: "#ffffff",
+                        marginBottom: "12px",
+                      }}
+                    >
+                      <svg
+                        role="img"
+                        aria-label={`UPI Payment QR Code for ₹${EXTEND_AMOUNT_INR}`}
+                        viewBox={`-4 -4 ${upiQrMatrix.length + 8} ${upiQrMatrix.length + 8}`}
+                        width="196"
+                        height="196"
+                        shapeRendering="crispEdges"
+                        style={{ display: "block", background: "#fff" }}
+                      >
+                        <rect
+                          x={-4}
+                          y={-4}
+                          width={upiQrMatrix.length + 8}
+                          height={upiQrMatrix.length + 8}
+                          fill="#ffffff"
+                        />
+                        {upiQrMatrix.map((row, r) =>
+                          row.map((dark, c) =>
+                            dark ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#111111" /> : null
+                          )
+                        )}
+                      </svg>
+                      <div
+                        style={{
+                          marginTop: "10px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "12px",
+                          color: "#444",
+                          background: "#f9fafb",
+                          padding: "5px 10px",
+                          borderRadius: "8px",
+                          border: "1px solid #e5e7eb",
+                        }}
+                      >
+                        <span style={{ fontWeight: 600 }}>{EXTEND_UPI_ID}</span>
+                        <button
+                          type="button"
+                          onClick={handleCopyUpi}
+                          title="Copy UPI ID"
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            color: copiedUpi ? "#15803d" : "#666",
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "3px",
+                            padding: 0,
+                            fontSize: "11.5px",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {copiedUpi ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedUpi ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {paymentError && (
+                      <div
+                        style={{
+                          background: "#fef2f2",
+                          border: "1px solid #fecaca",
+                          color: "#b91c1c",
+                          borderRadius: "10px",
+                          padding: "8px 12px",
+                          fontSize: "12.5px",
+                          marginBottom: "10px",
+                          textAlign: "left",
+                        }}
+                      >
+                        {paymentError}
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      value={paymentRef}
+                      onChange={(e) => setPaymentRef(e.target.value)}
+                      placeholder="UPI Transaction / UTR ID (optional)"
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        borderRadius: "10px",
+                        border: "1px solid #d1d5db",
+                        fontSize: "13px",
+                        marginBottom: "10px",
+                        outline: "none",
+                        boxSizing: "border-box",
+                      }}
+                    />
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                      <button
+                        type="button"
+                        onClick={resumeExtendedCall}
+                        disabled={isExtending}
+                        style={{
+                          width: "100%",
+                          padding: "12px 16px",
+                          borderRadius: "10px",
+                          border: "none",
+                          background: "#8ba145",
+                          color: "#fff",
+                          fontSize: "14px",
+                          fontWeight: 700,
+                          cursor: isExtending ? "not-allowed" : "pointer",
+                          opacity: isExtending ? 0.7 : 1,
+                        }}
+                      >
+                        I&apos;ve Paid ₹{EXTEND_AMOUNT_INR} — Reconnect (+{EXTEND_DURATION_MINUTES} Mins)
+                      </button>
+
+                      {hasRazorpayKey && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRazorpayExtend()}
+                          disabled={isExtending}
+                          style={{
+                            width: "100%",
+                            padding: "11px 16px",
+                            borderRadius: "10px",
+                            border: "1.5px solid #8ba145",
+                            background: "#f7faef",
+                            color: "#4d5e1c",
+                            fontSize: "13.5px",
+                            fontWeight: 600,
+                            cursor: isExtending ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {isExtending ? "Opening Razorpay..." : `Pay ₹${EXTEND_AMOUNT_INR} via Razorpay (UPI / Cards)`}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleEndCall()}
+                        style={{
+                          width: "100%",
+                          padding: "9px 16px",
+                          borderRadius: "10px",
+                          border: "none",
+                          background: "transparent",
+                          color: "#666",
+                          fontSize: "13px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        End Call Instead
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
