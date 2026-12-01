@@ -5,6 +5,7 @@ import type {
   IAgoraRTCClient,
   IAgoraRTCRemoteUser,
   ICameraVideoTrack,
+  ILocalVideoTrack,
   IMicrophoneAudioTrack,
   IRemoteAudioTrack,
   IRemoteVideoTrack,
@@ -49,9 +50,37 @@ interface RazorpayWindow extends Window {
   Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
 }
 
+type LocalVideoTrackLike = ICameraVideoTrack | ILocalVideoTrack;
+
+function isCameraTrackWithSwitch(track: LocalVideoTrackLike): track is ICameraVideoTrack {
+  return typeof (track as ICameraVideoTrack).setDevice === "function";
+}
+
+function stopUnderlyingMediaTrack(
+  track: LocalVideoTrackLike | IMicrophoneAudioTrack | null | undefined
+): void {
+  if (!track) return;
+  try {
+    const mst = track.getMediaStreamTrack?.();
+    if (mst && mst.readyState !== "ended") {
+      mst.stop();
+    }
+  } catch {
+    // Ignore underlying track stop errors
+  }
+}
+
+interface FrameHealthReport {
+  isBlack: boolean;
+  videoWidth: number;
+  videoHeight: number;
+  muted: boolean;
+  label: string;
+}
+
 /** Checks whether the underlying browser MediaStreamTrack has ended. */
 function isMediaTrackEnded(
-  track: ICameraVideoTrack | IMicrophoneAudioTrack | null | undefined
+  track: LocalVideoTrackLike | IMicrophoneAudioTrack | null | undefined
 ): boolean {
   if (!track) return true;
   try {
@@ -129,13 +158,20 @@ function pickPreferredCameraId(cameras: MediaDeviceInfo[]): string | undefined {
 function LocalCameraCanvas({
   track,
   syncKey,
+  onFrameHealth,
 }: {
-  track: ICameraVideoTrack;
+  track: LocalVideoTrackLike;
   syncKey: string;
+  onFrameHealth?: (report: FrameHealthReport) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fallbackHostRef = useRef<HTMLDivElement | null>(null);
+  const onFrameHealthRef = useRef(onFrameHealth);
   const [useAgoraFallback, setUseAgoraFallback] = useState(false);
+
+  useEffect(() => {
+    onFrameHealthRef.current = onFrameHealth;
+  }, [onFrameHealth]);
 
   const attachLiveStream = useCallback(() => {
     const videoEl = videoRef.current;
@@ -205,6 +241,84 @@ function LocalCameraCanvas({
     }, 200);
     return () => clearTimeout(timer);
   }, [syncKey, useAgoraFallback, attachLiveStream]);
+
+  // Inspect actual decoded frames after camera warmup (~1.6s) to detect 0x0 or solid-black
+  // laptop webcam output (e.g. driver stalling on Agora's 15fps constraint, virtual/IR cam,
+  // or closed hardware privacy shutter). Stops polling once live non-black pixels appear.
+  useEffect(() => {
+    if (useAgoraFallback) return;
+    let stopped = false;
+
+    const probeFrame = (): boolean => {
+      if (stopped) return true;
+      const videoEl = videoRef.current;
+      if (!videoEl) return false;
+
+      let mst: MediaStreamTrack | null = null;
+      try {
+        mst = track.getMediaStreamTrack?.() ?? null;
+      } catch {
+        mst = null;
+      }
+
+      const vw = Number(videoEl.videoWidth || 0);
+      const vh = Number(videoEl.videoHeight || 0);
+      const muted = Boolean(mst?.muted);
+      const label = mst?.label || "Laptop Camera";
+
+      if (vw === 0 || vh === 0 || muted) {
+        onFrameHealthRef.current?.({ isBlack: true, videoWidth: vw, videoHeight: vh, muted, label });
+        return false;
+      }
+
+      // Sample a tiny 16x16 frame onto an offscreen canvas if supported in this browser
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 16;
+        canvas.height = 16;
+        const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+        if (!ctx) {
+          onFrameHealthRef.current?.({ isBlack: false, videoWidth: vw, videoHeight: vh, muted, label });
+          return true;
+        }
+        ctx.drawImage(videoEl, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        let maxBrightness = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const b = Math.max(data[i], data[i + 1], data[i + 2]);
+          if (b > maxBrightness) maxBrightness = b;
+          if (maxBrightness > 6) break;
+        }
+        const isBlack = maxBrightness <= 6;
+        onFrameHealthRef.current?.({ isBlack, videoWidth: vw, videoHeight: vh, muted, label });
+        return !isBlack;
+      } catch {
+        // Canvas sampling unavailable -> assume healthy if dimensions are non-zero
+        onFrameHealthRef.current?.({ isBlack: false, videoWidth: vw, videoHeight: vh, muted, label });
+        return true;
+      }
+    };
+
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    const initialTimer = setTimeout(() => {
+      if (stopped) return;
+      const healthy = probeFrame();
+      if (!healthy && !stopped) {
+        pollInterval = setInterval(() => {
+          if (probeFrame() && pollInterval) {
+            clearInterval(pollInterval);
+            pollInterval = null;
+          }
+        }, 2000);
+      }
+    }, 1600);
+
+    return () => {
+      stopped = true;
+      clearTimeout(initialTimer);
+      if (pollInterval) clearInterval(pollInterval);
+    };
+  }, [track, syncKey, useAgoraFallback]);
 
   // Fallback to Agora's DOM player only if MediaStreamTrack / MediaStream is unavailable
   useEffect(() => {
@@ -389,21 +503,24 @@ export default function VideoCallRoom({
   const remoteDisplayName = remoteName && remoteName.trim() ? remoteName.trim() : remoteRole;
 
   const clientRef = useRef<IAgoraRTCClient | null>(null);
-  const cameraTrackRef = useRef<ICameraVideoTrack | null>(null);
+  const cameraTrackRef = useRef<LocalVideoTrackLike | null>(null);
   const micTrackRef = useRef<IMicrophoneAudioTrack | null>(null);
   const cameraEndedCleanupRef = useRef<(() => void) | null>(null);
   const micEndedCleanupRef = useRef<(() => void) | null>(null);
   const publishingTrackIdsRef = useRef<Set<string>>(new Set());
+  const triedNativeCameraFallbackRef = useRef(false);
+  const triedBlackCameraIdsRef = useRef<Set<string>>(new Set());
   const cameraRunIdRef = useRef(0);
   const micRunIdRef = useRef(0);
   const isMountedRef = useRef(true);
 
   const [micOn, setMicOn] = useState(true);
   const [cameraOn, setCameraOn] = useState(true);
-  const [localCameraTrack, setLocalCameraTrack] = useState<ICameraVideoTrack | null>(null);
+  const [localCameraTrack, setLocalCameraTrack] = useState<LocalVideoTrackLike | null>(null);
   const [localMicTrack, setLocalMicTrack] = useState<IMicrophoneAudioTrack | null>(null);
   const [cameraLoading, setCameraLoading] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraBlackWarning, setCameraBlackWarning] = useState<string | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
   const [availableCameras, setAvailableCameras] = useState<MediaDeviceInfo[]>([]);
   const [activeCameraId, setActiveCameraId] = useState<string>("");
@@ -443,7 +560,7 @@ export default function VideoCallRoom({
   }, []);
 
   // Safely unpublish (if published), unbind listeners, stop, and close a local track
-  const disposeCameraTrack = useCallback(async (track: ICameraVideoTrack | null) => {
+  const disposeCameraTrack = useCallback(async (track: LocalVideoTrackLike | null) => {
     cameraEndedCleanupRef.current?.();
     cameraEndedCleanupRef.current = null;
     if (!track) return;
@@ -465,6 +582,7 @@ export default function VideoCallRoom({
     } catch {
       // Ignore close errors
     }
+    stopUnderlyingMediaTrack(track);
   }, []);
 
   const disposeMicTrack = useCallback(async (track: IMicrophoneAudioTrack | null) => {
@@ -489,13 +607,14 @@ export default function VideoCallRoom({
     } catch {
       // Ignore close errors
     }
+    stopUnderlyingMediaTrack(track);
   }, []);
 
   // Helper to publish any ready, enabled, non-ended local tracks without concurrent duplicates
   const publishPendingTracks = useCallback(async (client: IAgoraRTCClient) => {
     if (client.connectionState !== "CONNECTED") return;
     const candidates = [micTrackRef.current, cameraTrackRef.current].filter(
-      (t): t is IMicrophoneAudioTrack | ICameraVideoTrack => {
+      (t): t is IMicrophoneAudioTrack | LocalVideoTrackLike => {
         if (!t || !t.enabled || isMediaTrackEnded(t)) return false;
         if (client.localTracks.includes(t)) return false;
         if (publishingTrackIdsRef.current.has(t.getTrackId())) return false;
@@ -527,7 +646,7 @@ export default function VideoCallRoom({
 
   // Register a freshly created camera track and watch for hardware/OS track-ended events
   const installCameraTrack = useCallback(
-    async (track: ICameraVideoTrack) => {
+    async (track: LocalVideoTrackLike) => {
       const prev = cameraTrackRef.current;
       if (prev && prev !== track) {
         await disposeCameraTrack(prev);
@@ -542,6 +661,7 @@ export default function VideoCallRoom({
         void disposeCameraTrack(track);
         if (isMountedRef.current) {
           setLocalCameraTrack(null);
+          setCameraBlackWarning(null);
           setCameraError("Your camera stopped or was disconnected. Click Retry Camera to reconnect.");
         }
       };
@@ -559,6 +679,7 @@ export default function VideoCallRoom({
       setLocalCameraTrack(track);
       setCameraOn(true);
       setCameraError(null);
+      setCameraBlackWarning(null);
       setLocalVideoSyncTick((n) => n + 1);
 
       const cams = await listAvailableCameras();
@@ -573,7 +694,8 @@ export default function VideoCallRoom({
         if (
           cams.length > 1 &&
           activeCam &&
-          VIRTUAL_OR_IR_CAMERA_RE.test(activeCam.label || "")
+          VIRTUAL_OR_IR_CAMERA_RE.test(activeCam.label || "") &&
+          isCameraTrackWithSwitch(track)
         ) {
           const physical = cams.find((c) => !VIRTUAL_OR_IR_CAMERA_RE.test(c.label || ""));
           if (physical?.deviceId) {
@@ -639,10 +761,15 @@ export default function VideoCallRoom({
   );
 
   // Safe, compatible standalone camera initialization (no forced 720p_1 constraint)
-  const initCameraTrack = useCallback(async (): Promise<ICameraVideoTrack | null> => {
+  const initCameraTrack = useCallback(async (preferredDeviceOverride?: string): Promise<LocalVideoTrackLike | null> => {
     const runId = ++cameraRunIdRef.current;
     setCameraLoading(true);
     setCameraError(null);
+    setCameraBlackWarning(null);
+    if (!preferredDeviceOverride) {
+      triedNativeCameraFallbackRef.current = false;
+      triedBlackCameraIdsRef.current.clear();
+    }
     try {
       // Unpublish & close any stale/ended camera track before requesting a fresh handle
       if (cameraTrackRef.current) {
@@ -653,9 +780,9 @@ export default function VideoCallRoom({
       }
 
       const camsBefore = await listAvailableCameras();
-      const preferredCameraId = pickPreferredCameraId(camsBefore);
-      const track = preferredCameraId
-        ? await AgoraRTC.createCameraVideoTrack({ cameraId: preferredCameraId })
+      const targetCameraId = preferredDeviceOverride || pickPreferredCameraId(camsBefore);
+      const track = targetCameraId
+        ? await AgoraRTC.createCameraVideoTrack({ cameraId: targetCameraId })
         : await AgoraRTC.createCameraVideoTrack();
       if (!isMountedRef.current || cameraRunIdRef.current !== runId) {
         track.close();
@@ -682,6 +809,132 @@ export default function VideoCallRoom({
       }
     }
   }, [disposeCameraTrack, installCameraTrack, publishPendingTracks]);
+
+  // Fallback when Agora's default 15fps camera constraint stalls a Windows laptop webcam
+  // (0x0 or solid-black frames): acquire the webcam with plain browser getUserMedia({ video: true })
+  // so the OS chooses its native 30fps profile, then wrap it in AgoraRTC.createCustomVideoTrack.
+  const initNativeFallbackCameraTrack = useCallback(
+    async (deviceId?: string): Promise<LocalVideoTrackLike | null> => {
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+        return null;
+      }
+      const runId = ++cameraRunIdRef.current;
+      setCameraLoading(true);
+      setCameraError(null);
+      try {
+        if (cameraTrackRef.current) {
+          const oldTrack = cameraTrackRef.current;
+          cameraTrackRef.current = null;
+          setLocalCameraTrack(null);
+          await disposeCameraTrack(oldTrack);
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: deviceId ? { deviceId: { ideal: deviceId } } : true,
+          audio: false,
+        });
+        const rawTrack = stream.getVideoTracks()[0];
+        if (!rawTrack) {
+          stream.getTracks().forEach((t) => t.stop());
+          if (isMountedRef.current && cameraRunIdRef.current === runId) {
+            setCameraError("No active video track returned by your laptop camera. Click Retry Camera.");
+          }
+          return null;
+        }
+        const customTrack = AgoraRTC.createCustomVideoTrack({ mediaStreamTrack: rawTrack });
+        if (!isMountedRef.current || cameraRunIdRef.current !== runId) {
+          customTrack.close();
+          rawTrack.stop();
+          return null;
+        }
+
+        await installCameraTrack(customTrack);
+
+        const client = clientRef.current;
+        if (client && client.connectionState === "CONNECTED") {
+          await publishPendingTracks(client);
+        }
+        return customTrack;
+      } catch (err) {
+        console.warn("Native getUserMedia camera fallback failed:", err);
+        if (isMountedRef.current && cameraRunIdRef.current === runId) {
+          setCameraError(describeDeviceError(err, "camera"));
+          setLocalCameraTrack(null);
+        }
+        return null;
+      } finally {
+        if (isMountedRef.current && cameraRunIdRef.current === runId) {
+          setCameraLoading(false);
+        }
+      }
+    },
+    [disposeCameraTrack, installCameraTrack, publishPendingTracks]
+  );
+
+  // Handles black/0x0 camera output detected by LocalCameraCanvas:
+  // 1) Try any other untested camera device on the laptop
+  // 2) Try plain native getUserMedia({ video: true }) without Agora's 15fps constraint
+  // 3) If still pure black, surface a clear diagnostic banner (shutter / Fn key / OS privacy)
+  const handleLocalFrameHealth = useCallback(
+    (report: FrameHealthReport) => {
+      if (!isMountedRef.current) return;
+      if (!report.isBlack) {
+        setCameraBlackWarning(null);
+        return;
+      }
+
+      const activeId = activeCameraId || cameraTrackRef.current?.getMediaStreamTrack?.()?.getSettings?.()?.deviceId || "";
+      if (activeId) {
+        triedBlackCameraIdsRef.current.add(activeId);
+      }
+
+      // Step 1: If the laptop has another camera we haven't tried yet, switch to it automatically
+      const nextUntested = availableCameras.find(
+        (c) => c.deviceId && !triedBlackCameraIdsRef.current.has(c.deviceId)
+      );
+      if (nextUntested?.deviceId) {
+        triedBlackCameraIdsRef.current.add(nextUntested.deviceId);
+        const track = cameraTrackRef.current;
+        if (track && isCameraTrackWithSwitch(track)) {
+          void track
+            .setDevice(nextUntested.deviceId)
+            .then(() => {
+              if (isMountedRef.current) {
+                setActiveCameraId(nextUntested.deviceId);
+                setLocalVideoSyncTick((n) => n + 1);
+              }
+            })
+            .catch(() => {
+              void initCameraTrack(nextUntested.deviceId);
+            });
+          return;
+        }
+        void initCameraTrack(nextUntested.deviceId);
+        return;
+      }
+
+      // Step 2: Try plain native getUserMedia({ video: true }) once in case Agora's 15fps
+      // capture constraint caused the laptop's webcam driver to output black/0x0 frames.
+      if (!triedNativeCameraFallbackRef.current) {
+        triedNativeCameraFallbackRef.current = true;
+        void initNativeFallbackCameraTrack(activeId || undefined);
+        return;
+      }
+
+      // Step 3: Hardware/OS privacy block — give the user an exact actionable diagnostic message
+      const camLabel = report.label || "Laptop Camera";
+      if (report.muted) {
+        setCameraBlackWarning(
+          `Your camera ("${camLabel}") is muted by Windows or your laptop's Fn/privacy switch. Turn your laptop camera switch ON and click Retry Camera.`
+        );
+      } else {
+        setCameraBlackWarning(
+          `Your camera ("${camLabel}") is sending a black image. Check your laptop's physical camera shutter, keyboard camera key (Fn + Camera), or Windows Privacy → Camera settings.`
+        );
+      }
+    },
+    [activeCameraId, availableCameras, initCameraTrack, initNativeFallbackCameraTrack]
+  );
 
   const initMicTrack = useCallback(async (): Promise<IMicrophoneAudioTrack | null> => {
     const runId = ++micRunIdRef.current;
@@ -790,6 +1043,7 @@ export default function VideoCallRoom({
       micEndedCleanupRef.current = null;
       cameraTrackRef.current?.stop();
       cameraTrackRef.current?.close();
+      stopUnderlyingMediaTrack(cameraTrackRef.current);
       cameraTrackRef.current = null;
       micTrackRef.current?.stop();
       micTrackRef.current?.close();
@@ -1020,8 +1274,8 @@ export default function VideoCallRoom({
     const nextCam = cams[(currentIdx + 1) % cams.length];
     if (!nextCam?.deviceId) return;
 
-    if (!track || isMediaTrackEnded(track)) {
-      await initCameraTrack();
+    if (!track || isMediaTrackEnded(track) || !isCameraTrackWithSwitch(track)) {
+      await initCameraTrack(nextCam.deviceId);
       return;
     }
 
@@ -1030,13 +1284,12 @@ export default function VideoCallRoom({
       if (isMountedRef.current) {
         setActiveCameraId(nextCam.deviceId);
         setCameraError(null);
+        setCameraBlackWarning(null);
         setLocalVideoSyncTick((n) => n + 1);
       }
     } catch (err) {
       console.error("Failed to switch camera:", err);
-      if (isMountedRef.current) {
-        setCameraError(describeDeviceError(err, "camera"));
-      }
+      await initCameraTrack(nextCam.deviceId);
     }
   }, [availableCameras, activeCameraId, initCameraTrack]);
 
@@ -1101,6 +1354,7 @@ export default function VideoCallRoom({
       micEndedCleanupRef.current = null;
       cameraTrackRef.current?.stop();
       cameraTrackRef.current?.close();
+      stopUnderlyingMediaTrack(cameraTrackRef.current);
       cameraTrackRef.current = null;
       micTrackRef.current?.stop();
       micTrackRef.current?.close();
@@ -1167,9 +1421,10 @@ export default function VideoCallRoom({
     if (joinError) warnings.push(joinError);
     if (micError) warnings.push(micError);
     if (cameraError) warnings.push(cameraError);
+    if (cameraBlackWarning && !cameraError) warnings.push(cameraBlackWarning);
     if (remoteMicOff) warnings.push(`${remoteDisplayName}'s microphone is off - they cannot be heard.`);
     return warnings;
-  }, [joinError, micError, cameraError, remoteMicOff, remoteDisplayName]);
+  }, [joinError, micError, cameraError, cameraBlackWarning, remoteMicOff, remoteDisplayName]);
 
   // Token error screen
   if (tokenState.status === "error") {
@@ -1402,6 +1657,7 @@ export default function VideoCallRoom({
             key="local-camera-canvas"
             track={localCameraTrack}
             syncKey={`${hasEntered}-${isLocalThumbnail}-${isConnected}-${activeCameraId}-${localVideoSyncTick}`}
+            onFrameHealth={handleLocalFrameHealth}
           />
         ) : (
           <div
@@ -1596,6 +1852,24 @@ export default function VideoCallRoom({
               >
                 <AlertTriangle size={15} style={{ flexShrink: 0 }} />
                 <span>{micError}</span>
+              </div>
+            )}
+            {cameraBlackWarning && !cameraError && (
+              <div
+                style={{
+                  background: "rgba(217,119,6,0.92)",
+                  color: "#fff",
+                  padding: "8px 14px",
+                  borderRadius: "12px",
+                  fontSize: "12.5px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  maxWidth: "min(520px, 100%)",
+                }}
+              >
+                <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                <span>{cameraBlackWarning}</span>
               </div>
             )}
           </div>
