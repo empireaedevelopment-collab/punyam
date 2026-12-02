@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createWoocommerceOrder } from '@/lib/woocommerce';
+import { sendShopOrderConfirmationEmail } from '@/lib/booking-notifications';
 
 export async function POST(req: Request) {
   try {
@@ -11,7 +12,7 @@ export async function POST(req: Request) {
     }
 
     // Map cart items to WooCommerce line items
-    const lineItems = items.map((item: any) => ({
+    const lineItems = items.map((item: { id: number | string; quantity: number }) => ({
       product_id: item.id,
       quantity: item.quantity
     }));
@@ -58,11 +59,39 @@ export async function POST(req: Request) {
       ]
     };
 
-    const wcOrder = await createWoocommerceOrder(orderData);
+    let wcOrder: { id?: string | number } | null = null;
+    let wcError: string | null = null;
+    try {
+      wcOrder = await createWoocommerceOrder(orderData);
+    } catch (err: unknown) {
+      wcError = err instanceof Error ? err.message : 'Failed to create WooCommerce order';
+      console.error('API Error creating WooCommerce order:', err);
+    }
 
-    return NextResponse.json({ success: true, order: wcOrder });
-  } catch (error: any) {
+    // Send immediate payment confirmation email to the customer right after successful payment
+    const customerName = `${form.firstName || ''} ${form.lastName || ''}`.trim() || 'Customer';
+    const shippingAddress = [form.address, form.city, form.state, form.pinCode]
+      .filter((part: unknown) => typeof part === 'string' && part.trim())
+      .join(', ');
+    const emailResult = await sendShopOrderConfirmationEmail({
+      customerName,
+      customerEmail: String(form.email || '').trim(),
+      paymentId: String(razorpayPaymentId || '').trim(),
+      orderId: wcOrder?.id ? `#${wcOrder.id}` : String(razorpayOrderId || razorpayPaymentId || '').trim(),
+      items: Array.isArray(items) ? items : [],
+      shippingAddress,
+    });
+
+    if (wcError && !wcOrder) {
+      return NextResponse.json({ success: false, error: wcError, email: emailResult }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, order: wcOrder, email: emailResult });
+  } catch (error: unknown) {
     console.error('API Error creating WooCommerce order:', error);
-    return NextResponse.json({ error: error.message || 'Failed to create WooCommerce order' }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : 'Failed to create WooCommerce order' },
+      { status: 500 }
+    );
   }
 }

@@ -8,15 +8,20 @@ export async function POST(request: NextRequest) {
       key_secret: process.env.RAZORPAY_KEY_SECRET || '',
     });
 
-    const { amount, bookingId, currency = "INR" } = await request.json();
+    const { amount, bookingId, bookingUuid, currency = "INR" } = await request.json();
+
+    const notes: Record<string, string> = {
+      booking_id: String(bookingId || ""),
+    };
+    if (bookingUuid) {
+      notes.booking_uuid = String(bookingUuid);
+    }
 
     const order = await razorpay.orders.create({
       amount: Math.round(amount * 100), // Razorpay needs paise (multiply by 100)
       currency,
-      receipt: `booking_${bookingId}`,
-      notes: {
-        booking_id: bookingId,
-      },
+      receipt: `booking_${String(bookingId || "").slice(0, 32)}`,
+      notes,
     });
 
     return Response.json({ orderId: order.id, amount: order.amount, currency: order.currency });

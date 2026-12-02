@@ -32,7 +32,6 @@ type Booking = {
 };
 
 type CallWindow = { start: number; opens: number; end: number };
-type FilterTab = "all" | "upcoming" | "completed";
 type PortalTab = "client" | "astrologer";
 
 // The Join button appears this long before a scheduled call starts - the same
@@ -84,7 +83,6 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState<string>("");
   const [activePortal, setActivePortal] = useState<PortalTab>("client");
-  const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
 
   // Ticks every second, so Live Call badges and Join buttons update automatically.
   const [now, setNow] = useState(() => Date.now());
@@ -180,8 +178,7 @@ export default function DashboardPage() {
     const isClosed = CLOSED_STATUSES.has(statusLower);
     const isLive = !isClosed && win !== null && now >= win.opens && now < win.end;
     const isUpcoming = !isClosed && win !== null && now < win.opens;
-    const isUpcomingOrLive = isLive || isUpcoming;
-    return { booking, win, statusLower, isClosed, isLive, isUpcoming, isUpcomingOrLive };
+    return { booking, win, statusLower, isClosed, isLive, isUpcoming };
   });
 
   // Sort Live calls first, then upcoming (soonest first), then completed (newest first)
@@ -198,15 +195,7 @@ export default function DashboardPage() {
     return bTime - aTime;
   });
 
-  const upcomingAndLiveItems = sorted.filter((item) => item.isUpcomingOrLive);
-  const completedItems = sorted.filter((item) => !item.isUpcomingOrLive);
-
-  const displayedItems =
-    activeFilter === "upcoming"
-      ? upcomingAndLiveItems
-      : activeFilter === "completed"
-        ? completedItems
-        : sorted;
+  const displayedItems = sorted;
 
   return (
     <div className="container section-padding" style={{ paddingTop: "130px", paddingBottom: "80px" }}>
@@ -270,7 +259,6 @@ export default function DashboardPage() {
           type="button"
           onClick={() => {
             setActivePortal("astrologer");
-            setActiveFilter("all");
           }}
           style={{
             display: "inline-flex",
@@ -310,7 +298,6 @@ export default function DashboardPage() {
           type="button"
           onClick={() => {
             setActivePortal("client");
-            setActiveFilter("all");
           }}
           style={{
             display: "inline-flex",
@@ -411,50 +398,6 @@ export default function DashboardPage() {
               gap: "12px",
             }}
           >
-            {/* Filter Pills */}
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                backgroundColor: "#f3f4f6",
-                padding: "4px",
-                borderRadius: "999px",
-                flexWrap: "wrap",
-              }}
-            >
-              {(
-                [
-                  { id: "all", label: `All (${sorted.length})` },
-                  { id: "upcoming", label: `Upcoming & Live (${upcomingAndLiveItems.length})` },
-                  { id: "completed", label: `Completed (${completedItems.length})` },
-                ] as const
-              ).map((pill) => {
-                const isActive = activeFilter === pill.id;
-                return (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => setActiveFilter(pill.id)}
-                    style={{
-                      padding: "6px 14px",
-                      borderRadius: "999px",
-                      border: "none",
-                      backgroundColor: isActive ? "#8ba145" : "transparent",
-                      color: isActive ? "#fff" : "#555",
-                      fontSize: "12.5px",
-                      fontWeight: isActive ? 600 : 500,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    {pill.label}
-                  </button>
-                );
-              })}
-            </div>
-
             {/* Book New Consultation Button */}
             <Link
               href="/consultation"

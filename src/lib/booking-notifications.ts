@@ -132,7 +132,10 @@ export function formatTimeSlotReadable(slot: string): string {
 /**
  * Fetches the authoritative booking record from Django `GET /api/bookings/{booking_id}/`.
  */
-export async function fetchDjangoBookingDetails(bookingId: string): Promise<{
+export async function fetchDjangoBookingDetails(
+  bookingId: string,
+  authHeader?: string | null
+): Promise<{
   notFound: boolean;
   hasContactPhoneField: boolean;
   booking: DjangoBookingDetails | null;
@@ -142,14 +145,28 @@ export async function fetchDjangoBookingDetails(bookingId: string): Promise<{
     return { notFound: false, hasContactPhoneField: false, booking: null };
   }
 
+  const requestHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authHeader && authHeader.trim()) {
+    requestHeaders['Authorization'] = authHeader.trim();
+  }
+
   try {
-    const res = await fetch(
+    let res = await fetch(
       `${backendUrl}/api/bookings/${encodeURIComponent(bookingId)}/`,
       {
-        headers: { 'Content-Type': 'application/json' },
+        headers: requestHeaders,
         cache: 'no-store',
       }
     );
+    if (res.status === 401 && requestHeaders['Authorization']) {
+      res = await fetch(
+        `${backendUrl}/api/bookings/${encodeURIComponent(bookingId)}/`,
+        {
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+        }
+      );
+    }
     if (res.status === 404) {
       return { notFound: true, hasContactPhoneField: false, booking: null };
     }
@@ -179,6 +196,7 @@ export async function resolveCustomerContact(options: {
   userId?: number | null;
   existingEmail?: string;
   existingContactPhone?: string;
+  authHeader?: string | null;
   prefetchedBooking?: {
     hasContactPhoneField: boolean;
     booking: DjangoBookingDetails | null;
@@ -191,7 +209,7 @@ export async function resolveCustomerContact(options: {
   const bookingLookup =
     options.prefetchedBooking ??
     (options.bookingId
-      ? await fetchDjangoBookingDetails(options.bookingId)
+      ? await fetchDjangoBookingDetails(options.bookingId, options.authHeader)
       : { hasContactPhoneField: false, booking: null });
 
   if (bookingLookup.booking) {
@@ -218,14 +236,24 @@ export async function resolveCustomerContact(options: {
       `${backendUrl}/api/auth/profile/?user_id=${encodeURIComponent(String(options.userId))}`,
       `${backendUrl}/api/users/${encodeURIComponent(String(options.userId))}/`,
     ];
+    const userHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (options.authHeader && options.authHeader.trim()) {
+      userHeaders['Authorization'] = options.authHeader.trim();
+    }
 
     for (const url of userUrls) {
       if (email) break;
       try {
-        const res = await fetch(url, {
-          headers: { 'Content-Type': 'application/json' },
+        let res = await fetch(url, {
+          headers: userHeaders,
           cache: 'no-store',
         });
+        if (res.status === 401 && userHeaders['Authorization']) {
+          res = await fetch(url, {
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+          });
+        }
         if (!res.ok) continue;
         const data = (await res.json()) as Record<string, unknown>;
         const nestedUser =
@@ -447,18 +475,16 @@ export function buildWhatsAppMessageText(
     .join('\n');
 }
 
-/**
- * Sends booking confirmation or day-before reminder email via the first configured provider:
- * 1. Resend (RESEND_API_KEY)
- * 2. Brevo (BREVO_API_KEY)
- * 3. Custom Email Webhook (EMAIL_WEBHOOK_URL)
- */
-export async function sendBookingEmail(
-  kind: NotificationKind,
-  payload: BookingNotificationPayload,
-  reminderDate?: string | null
-): Promise<ChannelDeliveryResult> {
-  const toEmail = (payload.customerEmail || '').trim();
+async function deliverEmailMessage(options: {
+  toEmail: string;
+  recipientName: string;
+  subject: string;
+  html: string;
+  text: string;
+  webhookType: string;
+  webhookMetadata?: unknown;
+}): Promise<ChannelDeliveryResult> {
+  const toEmail = (options.toEmail || '').trim();
   if (!toEmail || !toEmail.includes('@')) {
     return {
       status: 'skipped',
@@ -467,7 +493,6 @@ export async function sendBookingEmail(
     };
   }
 
-  const { subject, html, text } = buildEmailContent(kind, payload, reminderDate);
   const fromAddress = (process.env.EMAIL_FROM || 'Punyam Astrology <onboarding@resend.dev>').trim();
 
   // 1. Resend REST API
@@ -483,9 +508,9 @@ export async function sendBookingEmail(
         body: JSON.stringify({
           from: fromAddress,
           to: [toEmail],
-          subject,
-          html,
-          text,
+          subject: options.subject,
+          html: options.html,
+          text: options.text,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
@@ -522,10 +547,10 @@ export async function sendBookingEmail(
         },
         body: JSON.stringify({
           sender: { name: senderName, email: senderEmail },
-          to: [{ email: toEmail, name: payload.customerName }],
-          subject,
-          htmlContent: html,
-          textContent: text,
+          to: [{ email: toEmail, name: options.recipientName }],
+          subject: options.subject,
+          htmlContent: options.html,
+          textContent: options.text,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { messageId?: string; message?: string };
@@ -558,13 +583,13 @@ export async function sendBookingEmail(
         method: 'POST',
         headers,
         body: JSON.stringify({
-          type: kind,
+          type: options.webhookType,
           to: toEmail,
-          customerName: payload.customerName,
-          subject,
-          html,
-          text,
-          booking: payload,
+          customerName: options.recipientName,
+          subject: options.subject,
+          html: options.html,
+          text: options.text,
+          booking: options.webhookMetadata,
         }),
       });
       if (!res.ok) {
@@ -589,6 +614,147 @@ export async function sendBookingEmail(
     provider: 'none',
     reason: 'No email provider configured (set RESEND_API_KEY, BREVO_API_KEY, or EMAIL_WEBHOOK_URL)',
   };
+}
+
+/**
+ * Sends booking confirmation or day-before reminder email via the first configured provider:
+ * 1. Resend (RESEND_API_KEY)
+ * 2. Brevo (BREVO_API_KEY)
+ * 3. Custom Email Webhook (EMAIL_WEBHOOK_URL)
+ */
+export async function sendBookingEmail(
+  kind: NotificationKind,
+  payload: BookingNotificationPayload,
+  reminderDate?: string | null
+): Promise<ChannelDeliveryResult> {
+  const { subject, html, text } = buildEmailContent(kind, payload, reminderDate);
+  return deliverEmailMessage({
+    toEmail: payload.customerEmail || '',
+    recipientName: payload.customerName,
+    subject,
+    html,
+    text,
+    webhookType: kind,
+    webhookMetadata: payload,
+  });
+}
+
+export interface ShopOrderEmailPayload {
+  customerName: string;
+  customerEmail: string;
+  paymentId: string;
+  orderId: string;
+  items: Array<{ name?: string; title?: string; quantity?: number; price?: number | string }>;
+  shippingAddress?: string;
+}
+
+/**
+ * Sends an immediate payment & order confirmation email after successful shop Razorpay checkout.
+ */
+export async function sendShopOrderConfirmationEmail(
+  payload: ShopOrderEmailPayload
+): Promise<ChannelDeliveryResult> {
+  const safeName = (payload.customerName || 'Customer').trim();
+  const orderRef = (payload.orderId || payload.paymentId || 'Order').trim();
+  const subtotal = payload.items.reduce((sum, item) => {
+    const qty = Number(item.quantity) || 1;
+    const price = Number(item.price) || 0;
+    return sum + qty * price;
+  }, 0);
+  const tax = subtotal * 0.18;
+  const shipping = subtotal > 0 ? 40 : 0;
+  const totalPaid = Math.round(subtotal + tax + shipping);
+
+  const itemRowsHtml = payload.items
+    .map((item) => {
+      const label = escHtml(item.name || item.title || 'Product');
+      const qty = Number(item.quantity) || 1;
+      const lineTotal = Math.round((Number(item.price) || 0) * qty);
+      return `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #f0ece4;color:#222;font-size:14px;">${label} &times; ${qty}</td>
+        <td style="padding:8px 0;border-bottom:1px solid #f0ece4;color:#222;font-size:14px;text-align:right;font-weight:600;">&#8377;${lineTotal}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const itemLinesText = payload.items.map((item) => {
+    const label = item.name || item.title || 'Product';
+    const qty = Number(item.quantity) || 1;
+    const lineTotal = Math.round((Number(item.price) || 0) * qty);
+    return `- ${label} x ${qty}: ₹${lineTotal}`;
+  });
+
+  const subject = `Payment Confirmed — Punyam Store Order (${orderRef})`;
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:0;background:#f8f5ef;font-family:Arial,Helvetica,sans-serif;color:#222;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ef;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #ece5d8;">
+          <tr>
+            <td style="background:#8ba145;padding:24px 28px;color:#ffffff;">
+              <div style="font-size:12px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.9;">Punyam Store</div>
+              <h1 style="margin:6px 0 0;font-size:22px;font-weight:700;">Payment &amp; Order Confirmed</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 28px;">
+              <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#333;">
+                Namaste ${escHtml(safeName)}, thank you for your payment! Your order with Punyam Store has been confirmed.
+              </p>
+              <table width="100%" cellpadding="0" cellspacing="0" style="background:#fbf9f4;border:1px solid #ede6d8;border-radius:10px;padding:12px 16px;margin-bottom:16px;">
+                <tr>
+                  <td style="padding:6px 0;color:#666;font-size:13px;">Order Reference</td>
+                  <td style="padding:6px 0;color:#111;font-size:14px;font-weight:700;text-align:right;">${escHtml(orderRef)}</td>
+                </tr>
+                ${payload.paymentId ? `<tr>
+                  <td style="padding:6px 0;color:#666;font-size:13px;">Payment ID</td>
+                  <td style="padding:6px 0;color:#111;font-size:13px;font-weight:600;text-align:right;">${escHtml(payload.paymentId)}</td>
+                </tr>` : ''}
+                ${totalPaid > 0 ? `<tr>
+                  <td style="padding:6px 0;color:#666;font-size:13px;">Total Paid</td>
+                  <td style="padding:6px 0;color:#15803d;font-size:14px;font-weight:700;text-align:right;">&#8377;${totalPaid}</td>
+                </tr>` : ''}
+              </table>
+              ${itemRowsHtml ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:16px;">${itemRowsHtml}</table>` : ''}
+              ${payload.shippingAddress ? `<p style="margin:0 0 12px;font-size:13px;color:#555;"><strong>Shipping Address:</strong> ${escHtml(payload.shippingAddress)}</p>` : ''}
+              <p style="margin:18px 0 0;font-size:12px;color:#777;line-height:1.5;">
+                For assistance, reply to this email or contact support@punyam.store.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  const text = [
+    'Payment & Order Confirmed — Punyam Store',
+    '',
+    `Namaste ${safeName}, thank you for your payment! Your order has been confirmed.`,
+    `Order Reference: ${orderRef}`,
+    payload.paymentId ? `Payment ID: ${payload.paymentId}` : '',
+    totalPaid > 0 ? `Total Paid: ₹${totalPaid}` : '',
+    '',
+    ...itemLinesText,
+    payload.shippingAddress ? `\nShipping Address: ${payload.shippingAddress}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return deliverEmailMessage({
+    toEmail: payload.customerEmail,
+    recipientName: safeName,
+    subject,
+    html,
+    text,
+    webhookType: 'order_confirmation',
+    webhookMetadata: payload,
+  });
 }
 
 /**
@@ -641,9 +807,9 @@ export async function sendBookingWhatsApp(
                   parameters: [
                     { type: 'text', text: payload.customerName },
                     { type: 'text', text: payload.astrologerName },
+                    { type: 'text', text: payload.bookingReference || payload.bookingId },
                     { type: 'text', text: readableDate },
                     { type: 'text', text: readableTime },
-                    { type: 'text', text: payload.bookingReference },
                   ],
                 },
               ],

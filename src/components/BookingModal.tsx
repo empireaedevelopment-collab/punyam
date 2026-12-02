@@ -403,11 +403,16 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
               createdBookingId
           );
 
+          const storedUserEmail =
+            typeof window !== "undefined"
+              ? (localStorage.getItem("user_email") || "").trim()
+              : "";
           const customerEmail =
             latestBooking?.user_details?.email ||
             verifiedBooking?.user_details?.email ||
             (createdBookingRecord?.user_details as { email?: string } | undefined)?.email ||
             bookingData?.user_details?.email ||
+            storedUserEmail ||
             "";
           const resolvedContactPhone =
             typeof latestBooking?.contact_phone === "string" && latestBooking.contact_phone.trim()
@@ -422,7 +427,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
 
           await fetch("/api/bookings/notify/", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: authHeaders,
             body: JSON.stringify({
               bookingId: createdBookingId,
               bookingReference,
@@ -524,7 +529,11 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       const orderRes = await fetch("/api/razorpay/create-order/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: bookingAmount, bookingId: razorpayBookingId })
+        body: JSON.stringify({
+          amount: bookingAmount,
+          bookingId: razorpayBookingId,
+          bookingUuid: createdBookingId,
+        })
       });
       const orderData = await orderRes.json();
       if (!orderRes.ok) {

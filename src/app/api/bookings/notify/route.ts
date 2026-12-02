@@ -38,6 +38,7 @@ export async function POST(request: NextRequest) {
   let lockedBookingId = '';
 
   try {
+    const authHeader = (request.headers.get('authorization') || '').trim() || null;
     const body = (await request.json()) as Partial<BookingNotificationPayload>;
 
     const bookingId = String(body.bookingId || '').trim();
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Fetch authoritative booking record from Django `GET /api/bookings/{bookingId}/`
-    const bookingLookup = await fetchDjangoBookingDetails(bookingId);
+    const bookingLookup = await fetchDjangoBookingDetails(bookingId, authHeader);
     if (bookingLookup.notFound) {
       return NextResponse.json(
         { error: 'Booking not found in backend.' },
@@ -145,6 +146,7 @@ export async function POST(request: NextRequest) {
       existingEmail: body.customerEmail || existing?.customerEmail,
       existingContactPhone:
         body.contactPhone || body.customerPhone || existing?.customerPhone,
+      authHeader,
       prefetchedBooking: bookingLookup,
     });
 
