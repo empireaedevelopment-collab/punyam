@@ -59,6 +59,7 @@ async function forwardWithStaleTokenRetry(
   const init = (auth: string | null): RequestInit => ({
     method,
     headers: buildForwardHeaders(auth),
+    cache: 'no-store',
     ...(serializedBody !== undefined ? { body: serializedBody } : {}),
   });
 
@@ -133,7 +134,10 @@ export async function GET(
   try {
     const authHeader = getValidAuthHeader(request);
     const result = await forwardWithStaleTokenRetry(url, 'GET', authHeader);
-    return NextResponse.json(result.data, { status: result.status });
+    return NextResponse.json(result.data, {
+      status: result.status,
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch {
     return NextResponse.json({ error: 'Failed to reach backend server' }, { status: 502 });
   }

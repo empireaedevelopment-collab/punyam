@@ -71,9 +71,6 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
 
-  const isBookingWithoutPayment =
-    (process.env.NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT || "").trim().toLowerCase() === "true";
-
   const fetchOptions = async () => {
     setLoading(true);
     const userId = getUserId();
@@ -92,9 +89,14 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
       setLanguages(Array.isArray(langs) ? langs : []);
       setTopics(Array.isArray(tops) ? tops : []);
       
-      // Get IDs of time slots the user has already booked
+      // Get IDs of active time slots the user has already booked (ignore cancelled/failed attempts)
       const userBookings = userBookingsResp?.results || (Array.isArray(userBookingsResp) ? userBookingsResp : []);
-      const userBookedSlotIds = new Set(userBookings.map((b: any) => b.time_slot));
+      const inactiveStatuses = new Set(["cancelled", "canceled", "failed", "expired"]);
+      const userBookedSlotIds = new Set(
+        userBookings
+          .filter((b: any) => !inactiveStatuses.has(String(b?.status || "").toLowerCase()))
+          .map((b: any) => b.time_slot)
+      );
 
       // Only keep available (not booked) slots, and filter out those the user already booked
       const allSlots = slotsResp?.results || (Array.isArray(slotsResp) ? slotsResp : []);
@@ -216,7 +218,7 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     }
 
     const razorpayKeyId = (process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "").trim();
-    if (!isBookingWithoutPayment && !razorpayKeyId) {
+    if (!razorpayKeyId || razorpayKeyId === "rzp_test_xxxxxxxxxxxx") {
       setFormError(
         "Payment gateway is not configured on this deployment (missing NEXT_PUBLIC_RAZORPAY_KEY_ID in Vercel environment variables)."
       );
@@ -227,20 +229,8 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
     try {
       const noteParts = [`Booking by ${name}`];
       if (formData.notes.trim()) noteParts.push(formData.notes.trim());
-
-      // Step 1: Create booking in Django backend (persists Booking.contact_phone)
-      const bookingPayload: Record<string, unknown> = {
-        user: userId,
-        astrologer: astrologerId,
-        language: languageId,
-        topic: Number(formData.topicId),
-        consultation_type: "book_call",
-        time_slot: slotId,
-        duration_minutes: selectedPackage.duration,
-        amount: selectedPackage.amount,
-        contact_phone: contactPhone,
-        notes: noteParts.join(" | ")
-      };
+      const combinedNotes = noteParts.join(" | ");
+      const bookingAmount = selectedPackage.amount;
 
       const accessToken =
         typeof window !== "undefined" ? localStorage.getItem("token") || "" : "";
@@ -251,254 +241,54 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         authHeaders["Authorization"] = `Bearer ${accessToken}`;
       }
 
-      const bookingRes = await fetch("/api/backend/bookings/", {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify(bookingPayload)
-      });
-
-      const bookingData = await bookingRes.json();
-
-      if (!bookingRes.ok) {
-        let errorMsg = "Failed to book consultation";
-        if (bookingData.detail) errorMsg = bookingData.detail;
-        else if (bookingData.message) errorMsg = bookingData.message;
-        else if (bookingData.time_slot) {
-          errorMsg = Array.isArray(bookingData.time_slot) ? bookingData.time_slot[0] : bookingData.time_slot;
-          if (typeof errorMsg === 'string' && errorMsg.toLowerCase().includes('already booked')) {
-            errorMsg = "This time slot has just been booked by someone else. Please choose a different slot.";
-            fetchOptions(); // Refresh the slots list to remove the booked slot
-          }
-        }
-        else if (bookingData.non_field_errors) {
-          // Django REST unique_together violations come here
-          const nfe = bookingData.non_field_errors;
-          errorMsg = Array.isArray(nfe) ? nfe[0] : nfe;
-          // Make constraint error human-readable
-          if (typeof errorMsg === 'string' && errorMsg.toLowerCase().includes('unique')) {
-            errorMsg = "You already have a booking that conflicts. Please choose a different time slot or date.";
-          } else if (typeof errorMsg === 'string' && errorMsg.toLowerCase().includes('already booked')) {
-            errorMsg = "This time slot has just been booked by someone else. Please choose a different slot.";
-            fetchOptions();
-          }
-        }
-        else if (typeof bookingData === 'object') {
-          const firstKey = Object.keys(bookingData)[0];
-          const firstValue = firstKey ? bookingData[firstKey] : null;
-          if (Array.isArray(firstValue)) errorMsg = `${firstKey}: ${firstValue[0]}`;
-          else if (typeof firstValue === 'string') errorMsg = `${firstKey}: ${firstValue}`;
-          else errorMsg = JSON.stringify(bookingData);
-        }
-        // Show error in the form (not just an alert) so user can retry
-        setFormError(errorMsg);
-        setBookingLoading(false);
-        return;
-      }
-
-      let createdBookingRecord: Record<string, unknown> | null =
-        bookingData && typeof bookingData === "object"
-          ? (bookingData as Record<string, unknown>)
-          : null;
-      let createdBookingId = String(
-        bookingData?.id || bookingData?.booking_id || bookingData?.uuid || ""
-      ).trim();
-
-      // Django's BookingCreateSerializer does not include `id` in POST /bookings/ responses.
-      // Resolve the newly created booking UUID from GET /api/backend/bookings/?user={userId}
-      // (which uses BookingSerializer and returns bookings newest-first).
-      if (!createdBookingId) {
-        try {
-          const lookupRes = await fetch(
-            `/api/backend/bookings/?user=${encodeURIComponent(String(userId))}`,
-            { headers: authHeaders }
-          );
-          if (lookupRes.ok) {
-            const lookupData = (await lookupRes.json()) as {
-              results?: Array<Record<string, unknown>>;
-            } | Array<Record<string, unknown>>;
-            const userBookingsList = Array.isArray(lookupData)
-              ? lookupData
-              : Array.isArray(lookupData?.results)
-                ? lookupData.results
-                : [];
-            const matchedBooking =
-              userBookingsList.find(
-                (b) =>
-                  Number(b?.user) === userId &&
-                  Number(b?.time_slot) === slotId &&
-                  Number(b?.astrologer) === astrologerId
-              ) ||
-              userBookingsList.find(
-                (b) =>
-                  Number(b?.user) === userId &&
-                  Number(b?.time_slot) === slotId
-              );
-            if (matchedBooking?.id) {
-              createdBookingId = String(matchedBooking.id).trim();
-              createdBookingRecord = matchedBooking;
-            }
-          }
-        } catch (lookupErr) {
-          console.error("Failed to look up created booking ID:", lookupErr);
-        }
-      }
-
-      if (!createdBookingId) {
-        setFormError("Booking creation did not return a booking ID. Please try again.");
-        setBookingLoading(false);
-        return;
-      }
-
-      const bookingAmount = Number(
-        createdBookingRecord?.amount ?? bookingData?.amount ?? bookingPayload.amount
-      );
-      const createdBookingRef =
-        typeof createdBookingRecord?.booking_reference === "string"
-          ? createdBookingRecord.booking_reference.trim()
-          : "";
-
-      const sendBookingCreatedNotifications = async (
-        verifiedBooking: Record<string, any> | null,
-        paymentId: string,
-        isUnpaidBooking: boolean
-      ) => {
-        // Fetch booking details if needed and trigger WhatsApp + Email notifications.
-        // Notification failure must never corrupt or block an already created/confirmed booking.
-        try {
-          let latestBooking: Record<string, any> | null =
-            verifiedBooking || (createdBookingRecord as Record<string, any> | null);
-          if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
-            try {
-              const detailRes = await fetch(
-                `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/`,
-                { headers: authHeaders }
-              );
-              if (detailRes.ok) {
-                latestBooking = await detailRes.json();
-              }
-            } catch {
-              // Fall back to verifiedBooking / createdBookingRecord / bookingData
-            }
-          }
-
-          const selectedLang =
-            latestBooking?.language_details?.name ||
-            displayLanguages.find((l) => l.id === languageId)?.name ||
-            "";
-          const selectedTopicObj = displayTopics.find(
-            (t: any) => String(t.id) === String(formData.topicId)
-          );
-          const selectedTopic =
-            latestBooking?.topic_details?.name ||
-            selectedTopicObj?.name ||
-            selectedTopicObj?.title ||
-            selectedTopicObj?.topic ||
-            "";
-
-          const bookingReference = String(
-            latestBooking?.booking_reference ||
-              verifiedBooking?.booking_reference ||
-              createdBookingRef ||
-              bookingData?.booking_reference ||
-              createdBookingId
-          );
-
-          const storedUserEmail =
-            typeof window !== "undefined"
-              ? (localStorage.getItem("user_email") || "").trim()
-              : "";
-          const customerEmail =
-            latestBooking?.user_details?.email ||
-            verifiedBooking?.user_details?.email ||
-            (createdBookingRecord?.user_details as { email?: string } | undefined)?.email ||
-            bookingData?.user_details?.email ||
-            storedUserEmail ||
-            "";
-          const resolvedContactPhone =
-            typeof latestBooking?.contact_phone === "string" && latestBooking.contact_phone.trim()
-              ? latestBooking.contact_phone.trim()
-              : typeof verifiedBooking?.contact_phone === "string" && verifiedBooking.contact_phone.trim()
-                ? verifiedBooking.contact_phone.trim()
-                : typeof createdBookingRecord?.contact_phone === "string" && createdBookingRecord.contact_phone.trim()
-                  ? createdBookingRecord.contact_phone.trim()
-                  : typeof bookingData?.contact_phone === "string" && bookingData.contact_phone.trim()
-                    ? bookingData.contact_phone.trim()
-                    : contactPhone;
-
-          await fetch("/api/bookings/notify/", {
-            method: "POST",
+      // Step 1: Verify the astrologer and selected time slot are still available BEFORE opening payment
+      // (DO NOT create a booking in Django yet — unpaid/cancelled attempts must never lock the slot).
+      try {
+        const [astroCheckRes, liveSlotsRes] = await Promise.all([
+          fetch(`/api/backend/astrologers/${astrologerId}/`, {
             headers: authHeaders,
-            body: JSON.stringify({
-              bookingId: createdBookingId,
-              bookingReference,
-              userId,
-              customerName: name,
-              contactPhone: resolvedContactPhone,
-              customerPhone: resolvedContactPhone,
-              customerEmail,
-              astrologerName:
-                latestBooking?.astrologer_details?.name || astrologerName,
-              bookingDate:
-                latestBooking?.time_slot_details?.date || date,
-              timeSlot:
-                latestBooking?.time_slot_details?.time ||
-                latestBooking?.time_slot_details?.start_time ||
-                selectedSlotLabel ||
-                "",
-              durationMinutes: Number(
-                latestBooking?.duration_minutes ??
-                  bookingData?.duration_minutes ??
-                  bookingPayload.duration_minutes
-              ),
-              amount: isUnpaidBooking
-                ? 0
-                : Number(
-                    latestBooking?.amount ??
-                      verifiedBooking?.amount ??
-                      bookingAmount
-                  ),
-              language: selectedLang,
-              topic: selectedTopic,
-              paymentId: isUnpaidBooking
-                ? ""
-                : latestBooking?.payment_id ||
-                  verifiedBooking?.payment_id ||
-                  paymentId ||
-                  "",
-            }),
-          });
-        } catch (notifyErr) {
-          console.error("Failed to send booking notifications:", notifyErr);
+            cache: "no-store",
+          }),
+          fetch(`/api/backend/time-slots/?astrologer=${astrologerId}&date=${date}`, {
+            headers: authHeaders,
+            cache: "no-store",
+          }),
+        ]);
+        if (astroCheckRes.ok) {
+          const astroCheckData = await astroCheckRes.json().catch(() => null);
+          if (
+            astroCheckData &&
+            (astroCheckData.is_available === false ||
+              astroCheckData.is_available === 0 ||
+              String(astroCheckData.is_available).toLowerCase() === "false" ||
+              astroCheckData.is_active === false)
+          ) {
+            setFormError(
+              "This astrologer is currently unavailable for booking. Please select another astrologer."
+            );
+            setBookingLoading(false);
+            return;
+          }
         }
-      };
-
-      // Temporary payment-bypass mode (controlled by NEXT_PUBLIC_BOOKING_WITHOUT_PAYMENT=true):
-      // Skip Razorpay order/checkout/verification, keep Django status as unpaid "pending"
-      // with no fake payment_id, and trigger the booking notification flow directly.
-      if (isBookingWithoutPayment) {
-        await sendBookingCreatedNotifications(null, "", true);
-        setBookingLoading(false);
-        setBookingSuccess(true);
-        return;
+        if (liveSlotsRes.ok) {
+          const liveSlotsJson = await liveSlotsRes.json();
+          const liveSlotsList =
+            liveSlotsJson?.results || (Array.isArray(liveSlotsJson) ? liveSlotsJson : []);
+          const matchingSlot = liveSlotsList.find((s: any) => Number(s?.id) === slotId);
+          if (!matchingSlot || matchingSlot.is_booked) {
+            setFormError(
+              "This time slot has just been booked by someone else. Please choose a different slot."
+            );
+            fetchOptions();
+            setBookingLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // Proceed if slot pre-check endpoint had a transient network hiccup; Django enforces uniqueness on save
       }
 
-      const rollbackPendingBooking = async () => {
-        try {
-          await fetch(
-            `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/cancel/`,
-            {
-              method: "POST",
-              headers: authHeaders,
-              body: JSON.stringify({}),
-            }
-          );
-          fetchOptions();
-        } catch {
-          // Best-effort cleanup if payment never initialized
-        }
-      };
-
-      // Load Razorpay
+      // Step 2: Load Razorpay & create payment order WITHOUT reserving/locking the slot in Django
       const loadRazorpayScript = (): Promise<boolean> => {
         return new Promise((resolve) => {
           if ((window as any).Razorpay) { resolve(true); return; }
@@ -512,32 +302,40 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
 
       const loaded = await loadRazorpayScript();
       if (!loaded) {
-        await rollbackPendingBooking();
         setFormError("Failed to load Razorpay. Please check your internet connection.");
         setBookingLoading(false);
         return;
       }
 
-      // Create Razorpay order server-side.
-      // Keep the passed bookingId <= 32 chars so Razorpay receipt `booking_${bookingId}`
-      // always stays within Razorpay's strict 40-character limit.
-      const razorpayBookingId =
-        createdBookingRef && createdBookingRef.length <= 32
-          ? createdBookingRef
-          : createdBookingId.replace(/-/g, "").slice(0, 32);
+      const storedUserEmail =
+        typeof window !== "undefined"
+          ? (localStorage.getItem("user_email") || "").trim()
+          : "";
+      const orderRefTag = `SL${slotId}U${userId}_${Date.now().toString(36)}`.slice(0, 32);
 
       const orderRes = await fetch("/api/razorpay/create-order/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           amount: bookingAmount,
-          bookingId: razorpayBookingId,
-          bookingUuid: createdBookingId,
-        })
+          bookingId: orderRefTag,
+          notes: {
+            user_id: userId,
+            astrologer_id: astrologerId,
+            language_id: languageId,
+            topic_id: Number(formData.topicId),
+            time_slot_id: slotId,
+            duration_minutes: selectedPackage.duration,
+            amount: bookingAmount,
+            contact_phone: contactPhone,
+            customer_name: name,
+            customer_email: storedUserEmail,
+            booking_notes: combinedNotes,
+          },
+        }),
       });
       const orderData = await orderRes.json();
       if (!orderRes.ok) {
-        await rollbackPendingBooking();
         const rawErr = String(orderData.error || "");
         if (/key_id|oauthToken/i.test(rawErr)) {
           setFormError(
@@ -559,73 +357,275 @@ export default function BookingModal({ isOpen, onClose, astrologerName, astrolog
         order_id: orderData.orderId,
         prefill: {
           name: name,
+          email: storedUserEmail || undefined,
           contact: contactPhone,
         },
         theme: { color: "#c19b63" },
         handler: async (response: any) => {
-          // Step 2: Verify/confirm Razorpay payment with Django backend before confirming or notifying
-          const verifyHeaders: Record<string, string> = { ...authHeaders };
+          const rzpOrderId = String(response?.razorpay_order_id || "");
+          const rzpPaymentId = String(response?.razorpay_payment_id || "");
+          const rzpSignature = String(response?.razorpay_signature || "");
 
+          // Step 3: Cryptographically verify Razorpay signature on our server BEFORE creating the booking
+          try {
+            const sigRes = await fetch("/api/razorpay/verify-payment/", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                razorpay_order_id: rzpOrderId,
+                razorpay_payment_id: rzpPaymentId,
+                razorpay_signature: rzpSignature,
+              }),
+            });
+            const sigData = await sigRes.json().catch(() => ({}));
+            if (!sigRes.ok || !sigData?.verified) {
+              setFormError(
+                sigData?.error ||
+                  "Payment signature verification failed. Please contact support with your payment ID."
+              );
+              setBookingLoading(false);
+              return;
+            }
+          } catch (sigErr) {
+            console.error("Razorpay signature check failed:", sigErr);
+            setFormError("Unable to verify payment signature right now. Please contact support with your payment ID.");
+            setBookingLoading(false);
+            return;
+          }
+
+          // Step 4: Payment succeeded & verified -> NOW create the booking in Django (locks the time slot)
+          const bookingPayload: Record<string, unknown> = {
+            user: userId,
+            astrologer: astrologerId,
+            language: languageId,
+            topic: Number(formData.topicId),
+            consultation_type: "book_call",
+            time_slot: slotId,
+            duration_minutes: selectedPackage.duration,
+            amount: bookingAmount,
+            contact_phone: contactPhone,
+            payment_id: rzpPaymentId,
+            notes: combinedNotes,
+          };
+
+          let createdBookingRecord: Record<string, unknown> | null = null;
+          let createdBookingId = "";
+          let bookingData: any = null;
+
+          const bookingRes = await fetch("/api/backend/bookings/", {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify(bookingPayload),
+          });
+          bookingData = await bookingRes.json().catch(() => ({}));
+
+          if (bookingRes.ok) {
+            createdBookingRecord =
+              bookingData && typeof bookingData === "object"
+                ? (bookingData as Record<string, unknown>)
+                : null;
+            createdBookingId = String(
+              bookingData?.id || bookingData?.booking_id || bookingData?.uuid || ""
+            ).trim();
+          }
+
+          // Resolve booking UUID from GET /api/backend/bookings/?user={userId} if POST omitted `id`
+          // or if the webhook already created the booking milliseconds earlier.
+          if (!createdBookingId) {
+            try {
+              const lookupRes = await fetch(
+                `/api/backend/bookings/?user=${encodeURIComponent(String(userId))}`,
+                { headers: authHeaders }
+              );
+              if (lookupRes.ok) {
+                const lookupData = (await lookupRes.json()) as {
+                  results?: Array<Record<string, unknown>>;
+                } | Array<Record<string, unknown>>;
+                const userBookingsList = Array.isArray(lookupData)
+                  ? lookupData
+                  : Array.isArray(lookupData?.results)
+                    ? lookupData.results
+                    : [];
+                const matchedBooking =
+                  userBookingsList.find(
+                    (b) =>
+                      Number(b?.user) === userId &&
+                      Number(b?.time_slot) === slotId &&
+                      Number(b?.astrologer) === astrologerId
+                  ) ||
+                  userBookingsList.find(
+                    (b) =>
+                      Number(b?.user) === userId &&
+                      Number(b?.time_slot) === slotId
+                  );
+                if (matchedBooking?.id) {
+                  createdBookingId = String(matchedBooking.id).trim();
+                  createdBookingRecord = matchedBooking;
+                }
+              }
+            } catch (lookupErr) {
+              console.error("Failed to look up created booking ID:", lookupErr);
+            }
+          }
+
+          if (!createdBookingId) {
+            let errorMsg = `Payment received (ID: ${rzpPaymentId}), but the time slot could not be booked. Please contact support with this payment ID for an instant reschedule or refund.`;
+            if (bookingData?.time_slot || bookingData?.non_field_errors) {
+              fetchOptions();
+            } else if (bookingData?.detail) {
+              errorMsg = `${bookingData.detail} (Payment ID: ${rzpPaymentId})`;
+            }
+            setFormError(errorMsg);
+            setBookingLoading(false);
+            return;
+          }
+
+          // Step 5: Mark the newly created Django booking as confirmed/paid
           let verifiedBooking: Record<string, any> | null = null;
           try {
             let verifyRes = await fetch(
               `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/verify-payment/`,
               {
                 method: "POST",
-                headers: verifyHeaders,
+                headers: { ...authHeaders },
                 body: JSON.stringify({
-                  razorpay_order_id: response?.razorpay_order_id,
-                  razorpay_payment_id: response?.razorpay_payment_id,
-                  razorpay_signature: response?.razorpay_signature,
+                  razorpay_order_id: rzpOrderId,
+                  razorpay_payment_id: rzpPaymentId,
+                  razorpay_signature: rzpSignature,
                 }),
               }
             );
-            // Fall back to Django's existing confirm_payment action if verify-payment is not deployed (404 / proxy 502 on HTML 404)
-            if (verifyRes.status === 404 || verifyRes.status === 502) {
+            if (!verifyRes.ok) {
               verifyRes = await fetch(
                 `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/confirm_payment/`,
                 {
                   method: "POST",
-                  headers: verifyHeaders,
+                  headers: { ...authHeaders },
                   body: JSON.stringify({
-                    payment_id: response?.razorpay_payment_id,
-                    razorpay_order_id: response?.razorpay_order_id,
-                    razorpay_payment_id: response?.razorpay_payment_id,
-                    razorpay_signature: response?.razorpay_signature,
+                    payment_id: rzpPaymentId,
+                    razorpay_order_id: rzpOrderId,
+                    razorpay_payment_id: rzpPaymentId,
+                    razorpay_signature: rzpSignature,
                   }),
                 }
               );
             }
-            verifiedBooking = await verifyRes.json().catch(() => null);
-            if (!verifyRes.ok) {
-              setFormError(
-                verifiedBooking?.detail ||
-                  verifiedBooking?.error ||
-                  verifiedBooking?.message ||
-                  "Payment verification failed. Please contact support with your payment ID."
-              );
-              setBookingLoading(false);
-              return;
+            if (verifyRes.ok) {
+              verifiedBooking = await verifyRes.json().catch(() => null);
             }
           } catch (verifyErr) {
-            console.error("Payment verification request failed:", verifyErr);
-            setFormError("Unable to verify payment right now. Please check your dashboard or contact support.");
-            setBookingLoading(false);
-            return;
+            console.error("Django confirm_payment sync warning:", verifyErr);
           }
 
-          // Step 3: Fetch confirmed booking details and send WhatsApp + Email confirmation
-          await sendBookingCreatedNotifications(
-            verifiedBooking,
-            String(response?.razorpay_payment_id || ""),
-            false
-          );
+          // Step 6: Send confirmation notifications (Email + WhatsApp)
+          try {
+            let latestBooking: Record<string, any> | null =
+              verifiedBooking || (createdBookingRecord as Record<string, any> | null);
+            if (!latestBooking?.user_details?.email || !latestBooking?.time_slot_details?.date) {
+              try {
+                const detailRes = await fetch(
+                  `/api/backend/bookings/${encodeURIComponent(createdBookingId)}/`,
+                  { headers: authHeaders }
+                );
+                if (detailRes.ok) {
+                  latestBooking = await detailRes.json();
+                }
+              } catch {
+                // Fall back to verifiedBooking / createdBookingRecord
+              }
+            }
+
+            const selectedLang =
+              latestBooking?.language_details?.name ||
+              displayLanguages.find((l) => l.id === languageId)?.name ||
+              "";
+            const selectedTopicObj = displayTopics.find(
+              (t: any) => String(t.id) === String(formData.topicId)
+            );
+            const selectedTopic =
+              latestBooking?.topic_details?.name ||
+              selectedTopicObj?.name ||
+              selectedTopicObj?.title ||
+              selectedTopicObj?.topic ||
+              "";
+            const createdBookingRef =
+              typeof createdBookingRecord?.booking_reference === "string"
+                ? createdBookingRecord.booking_reference.trim()
+                : "";
+            const bookingReference = String(
+              latestBooking?.booking_reference ||
+                verifiedBooking?.booking_reference ||
+                createdBookingRef ||
+                bookingData?.booking_reference ||
+                createdBookingId
+            );
+            const customerEmail =
+              latestBooking?.user_details?.email ||
+              verifiedBooking?.user_details?.email ||
+              (createdBookingRecord?.user_details as { email?: string } | undefined)?.email ||
+              bookingData?.user_details?.email ||
+              storedUserEmail ||
+              "";
+            const resolvedContactPhone =
+              typeof latestBooking?.contact_phone === "string" && latestBooking.contact_phone.trim()
+                ? latestBooking.contact_phone.trim()
+                : typeof verifiedBooking?.contact_phone === "string" && verifiedBooking.contact_phone.trim()
+                  ? verifiedBooking.contact_phone.trim()
+                  : typeof createdBookingRecord?.contact_phone === "string" && createdBookingRecord.contact_phone.trim()
+                    ? createdBookingRecord.contact_phone.trim()
+                    : contactPhone;
+
+            await fetch("/api/bookings/notify/", {
+              method: "POST",
+              headers: authHeaders,
+              body: JSON.stringify({
+                bookingId: createdBookingId,
+                bookingReference,
+                userId,
+                customerName: name,
+                contactPhone: resolvedContactPhone,
+                customerPhone: resolvedContactPhone,
+                customerEmail,
+                astrologerName:
+                  latestBooking?.astrologer_details?.name || astrologerName,
+                bookingDate:
+                  latestBooking?.time_slot_details?.date || date,
+                timeSlot:
+                  latestBooking?.time_slot_details?.time ||
+                  latestBooking?.time_slot_details?.start_time ||
+                  selectedSlotLabel ||
+                  "",
+                durationMinutes: Number(
+                  latestBooking?.duration_minutes ??
+                    bookingData?.duration_minutes ??
+                    selectedPackage.duration
+                ),
+                amount: Number(
+                  latestBooking?.amount ??
+                    verifiedBooking?.amount ??
+                    bookingAmount
+                ),
+                language: selectedLang,
+                topic: selectedTopic,
+                paymentId:
+                  latestBooking?.payment_id ||
+                  verifiedBooking?.payment_id ||
+                  rzpPaymentId,
+              }),
+            });
+          } catch (notifyErr) {
+            console.error("Failed to send booking notifications:", notifyErr);
+          }
+
           setBookingLoading(false);
           setBookingSuccess(true);
         },
         modal: {
-          ondismiss: () => { setBookingLoading(false); }
-        }
+          // User closed/pressed Back in Razorpay without paying: NO booking was created, slot stays free!
+          ondismiss: () => {
+            setBookingLoading(false);
+          },
+        },
       };
 
       const rzp = new (window as any).Razorpay(options);

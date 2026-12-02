@@ -143,10 +143,77 @@ export async function POST(request: NextRequest) {
   if (event === "payment.captured" || event === "order.paid") {
     const isShopOrder = bookingIdNote.startsWith("ORDER_") || receipt.startsWith("booking_ORDER_");
     const isCallExtension = bookingIdNote.startsWith("EXT_") || receipt.startsWith("booking_EXT_");
-    const targetBookingId = bookingUuid || (!isShopOrder && !isCallExtension ? bookingIdNote : "");
+    const isSlotOrderTag = bookingIdNote.startsWith("SL") || receipt.startsWith("booking_SL");
+    let targetBookingId =
+      bookingUuid || (!isShopOrder && !isCallExtension && !isSlotOrderTag ? bookingIdNote : "");
 
     let backendSync: string = "skipped";
     const backendUrl = getBackendUrl();
+
+    // Post-payment booking safety net: if the booking wasn't pre-created before payment
+    // (so unpaid/cancelled checkouts never lock a slot), look up or create it from order notes.
+    const noteUserId = Number(mergedNotes.user_id);
+    const noteSlotId = Number(mergedNotes.time_slot_id);
+    const noteAstrologerId = Number(mergedNotes.astrologer_id);
+    if (!targetBookingId && backendUrl && Number.isInteger(noteUserId) && noteUserId > 0 && Number.isInteger(noteSlotId) && noteSlotId > 0) {
+      try {
+        const findMatchingBooking = async (): Promise<string> => {
+          const listRes = await fetch(
+            `${backendUrl}/api/bookings/?user=${encodeURIComponent(String(noteUserId))}`,
+            { headers: { "Content-Type": "application/json" }, cache: "no-store" }
+          );
+          if (!listRes.ok) return "";
+          const listData = (await listRes.json().catch(() => null)) as
+            | { results?: Array<Record<string, unknown>> }
+            | Array<Record<string, unknown>>
+            | null;
+          const items = Array.isArray(listData)
+            ? listData
+            : Array.isArray(listData?.results)
+              ? listData.results
+              : [];
+          const match = items.find(
+            (b) =>
+              Number(b?.user) === noteUserId &&
+              Number(b?.time_slot) === noteSlotId &&
+              String(b?.status || "").toLowerCase() !== "cancelled"
+          );
+          return match?.id ? String(match.id).trim() : "";
+        };
+
+        targetBookingId = await findMatchingBooking();
+        if (!targetBookingId) {
+          const createRes = await fetch(`${backendUrl}/api/bookings/`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              user: noteUserId,
+              astrologer: Number.isInteger(noteAstrologerId) && noteAstrologerId > 0 ? noteAstrologerId : 1,
+              language: Number(mergedNotes.language_id) || 1,
+              topic: Number(mergedNotes.topic_id) || 1,
+              consultation_type: "book_call",
+              time_slot: noteSlotId,
+              duration_minutes: Number(mergedNotes.duration_minutes) || 20,
+              amount: Number(mergedNotes.amount) || (typeof payment?.amount === "number" ? Math.round(payment.amount / 100) : 200),
+              contact_phone: String(mergedNotes.contact_phone || ""),
+              payment_id: paymentId,
+              notes: String(mergedNotes.booking_notes || "Booked via Razorpay"),
+            }),
+          });
+          if (createRes.ok) {
+            const createdJson = (await createRes.json().catch(() => ({}))) as Record<string, unknown>;
+            targetBookingId = String(
+              createdJson.id || createdJson.booking_id || createdJson.uuid || ""
+            ).trim();
+          }
+          if (!targetBookingId) {
+            targetBookingId = await findMatchingBooking();
+          }
+        }
+      } catch (ensureErr) {
+        console.error("[razorpay-webhook] Post-payment booking ensure error:", ensureErr);
+      }
+    }
 
     if (targetBookingId && backendUrl) {
       try {

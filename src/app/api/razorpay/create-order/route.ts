@@ -8,13 +8,20 @@ export async function POST(request: NextRequest) {
       key_secret: process.env.RAZORPAY_KEY_SECRET || '',
     });
 
-    const { amount, bookingId, bookingUuid, currency = "INR" } = await request.json();
+    const { amount, bookingId, bookingUuid, notes: extraNotes, currency = "INR" } = await request.json();
 
     const notes: Record<string, string> = {
       booking_id: String(bookingId || ""),
     };
     if (bookingUuid) {
       notes.booking_uuid = String(bookingUuid);
+    }
+    if (extraNotes && typeof extraNotes === "object") {
+      for (const [k, v] of Object.entries(extraNotes as Record<string, unknown>)) {
+        if (v !== undefined && v !== null && Object.keys(notes).length < 15) {
+          notes[k] = String(v).slice(0, 250);
+        }
+      }
     }
 
     const order = await razorpay.orders.create({
