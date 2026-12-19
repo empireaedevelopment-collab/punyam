@@ -3,7 +3,6 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  Sparkles,
   User,
   Compass,
   Star,
@@ -275,7 +274,7 @@ export default function PremiumHoroscopeReportView({
               <div className={styles.coverBody}>
                 <div className={styles.coverOrnament}>
                   <span className={styles.coverOrnamentLine} />
-                  <Sparkles size={16} color="#B5843C" />
+                  <Sun size={16} color="#B5843C" />
                   <span className={styles.coverOrnamentLine} />
                 </div>
 
@@ -406,7 +405,7 @@ export default function PremiumHoroscopeReportView({
           <div className={styles.avoidBreak}>
             <div className={styles.chartHeaderRow}>
               <h3 className={`${styles.subHeading} ${styles.subHeadingFirst}`} style={{ marginBottom: 0 }}>
-                <Sparkles size={18} className={styles.subHeadingIcon} />
+                <Compass size={18} className={styles.subHeadingIcon} />
                 {chartStyle === 'north' ? copy.s1.northTitle : copy.s1.southTitle}
               </h3>
               {!isGeneratingPdf && (
@@ -556,7 +555,7 @@ export default function PremiumHoroscopeReportView({
 
           <div className={styles.avoidBreak}>
             <h3 className={styles.subHeading}>
-              <Sparkles size={18} className={styles.subHeadingIcon} /> {copy.s1.cosmoHeading}
+              <Star size={18} className={styles.subHeadingIcon} /> {copy.s1.cosmoHeading}
             </h3>
             <div className={styles.grid4}>
               {copy.s1.cosmoLabels.map(([label, key]) => (
@@ -693,7 +692,7 @@ export default function PremiumHoroscopeReportView({
           </div>
 
           <h3 className={styles.subHeading}>
-            <Sparkles size={18} className={styles.subHeadingIcon} /> {copy.s3.yogasHeading}
+            <Award size={18} className={styles.subHeadingIcon} /> {copy.s3.yogasHeading}
           </h3>
           <div className={styles.grid2}>
             {viewReport.yogas.map((yoga, idx) => (
@@ -1034,7 +1033,7 @@ export default function PremiumHoroscopeReportView({
 
           <div className={styles.avoidBreak}>
             <h3 className={`${styles.subHeading} ${styles.subHeadingFirst}`}>
-              <Sparkles size={18} className={styles.subHeadingIcon} />{' '}
+              <Compass size={18} className={styles.subHeadingIcon} />{' '}
               {copy.s8.transitsHeading(viewReport.transits.asOfDate)}
             </h3>
             <p className={styles.bodyText} style={{ marginBottom: '16px' }}>
@@ -1181,7 +1180,7 @@ export default function PremiumHoroscopeReportView({
         {/* ==================== CHAPTER 10: CONSULT AN EXPERT, ABOUT & DISCLAIMER ==================== */}
         <section id="chapter-consult-expert" className={`${styles.section} ${styles.avoidBreak}`}>
           <div className={styles.chapterHeader}>
-            <div className={styles.chapterBadge}><Sparkles size={20} /></div>
+            <div className={styles.chapterBadge}><Award size={20} /></div>
             <div>
               <div className={styles.chapterEyebrow}>{copy.s10.eyebrow}</div>
               <h2 className={styles.chapterTitle}>{copy.s10.title}</h2>

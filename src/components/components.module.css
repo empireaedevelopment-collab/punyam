@@ -1,7 +1,75 @@
+/* Announcement Marquee */
+.marqueeBar {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  background-color: var(--primary-color);
+  color: var(--white);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  z-index: 101;
+}
+
+.marqueeTrack {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 24s linear infinite;
+}
+
+.marqueeBar:hover .marqueeTrack {
+  animation-play-state: paused;
+}
+
+.marqueeGroup {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding-right: 28px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.marqueeItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+@media (max-width: 768px) {
+  .marqueeBar {
+    height: 32px;
+  }
+  .marqueeGroup {
+    gap: 20px;
+    padding-right: 20px;
+    font-size: 11px;
+    letter-spacing: 0.7px;
+  }
+}
+
+@keyframes marqueeScroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marqueeTrack {
+    animation: none;
+  }
+}
+
 /* Header */
 .header {
   position: absolute;
-  top: 0;
+  top: 36px;
   left: 0;
   width: 100%;
   padding: 20px 0;

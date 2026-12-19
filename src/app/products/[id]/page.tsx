@@ -1,6 +1,6 @@
 import { getProductById, getProducts } from "../../../lib/woocommerce";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Truck, ShieldCheck, RotateCcw } from "lucide-react";
 import AddToCartButton from "../../../components/AddToCartButton";
 
 export default async function ProductPage({ params }: { params: Promise<{ id: string }> }) {
@@ -127,15 +127,15 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           
           <div style={{ backgroundColor: "var(--bg-color)", padding: "1.5rem", borderRadius: "12px", fontSize: "0.95rem", color: "var(--text-muted)", marginTop: "2.5rem", border: "1px solid var(--border-color)" }}>
             <div style={{ marginBottom: "12px", display: "flex", alignItems: "flex-start", gap: "12px" }}>
-              <span style={{ fontSize: "1.2rem" }}>🚚</span> 
+              <Truck size={18} color="var(--primary-color)" style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden="true" /> 
               <span><strong>Fast Delivery:</strong> Ships within 24-48 hours.</span>
             </div>
             <div style={{ marginBottom: "12px", display: "flex", alignItems: "flex-start", gap: "12px" }}>
-              <span style={{ fontSize: "1.2rem" }}>🛡️</span> 
+              <ShieldCheck size={18} color="var(--primary-color)" style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden="true" /> 
               <span><strong>Authenticity Guaranteed:</strong> 100% genuine and blessed.</span>
             </div>
             <div style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
-              <span style={{ fontSize: "1.2rem" }}>🔄</span> 
+              <RotateCcw size={18} color="var(--primary-color)" style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden="true" /> 
               <span><strong>Easy Returns:</strong> 7-day hassle-free return policy.</span>
             </div>
           </div>

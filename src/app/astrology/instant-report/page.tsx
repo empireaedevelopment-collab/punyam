@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import {
-  Sparkles,
+  Sun,
   MapPin,
   Calendar,
   Clock,
@@ -268,7 +268,7 @@ export default function InstantReportPage() {
       <div className={`text-center ${styles.heroSection}`} data-html2canvas-ignore="true">
         <div className={styles.subtitle}>
           <span className={styles.line}></span>
-          <Sparkles size={16} />
+          <Sun size={16} />
           INSTANT ASTRO REPORT
           <span className={styles.line}></span>
         </div>

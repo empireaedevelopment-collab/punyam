@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Phone, Mail, MapPin } from "lucide-react";
 import { FaInstagram, FaYoutube, FaFacebook, FaWhatsapp, FaTelegram } from "react-icons/fa";
 import styles from "./components.module.css";
 
@@ -30,21 +31,21 @@ export default function Footer() {
           </div>
           <div className={styles.footerContact}>
             <h4>CONTACT US</h4>
-            <p>📞 +91 999 999 9999</p>
-            <p>✉️ support@punyam.store</p>
-            <p>📍 Kerala, India</p>
+            <p><Phone size={14} color="var(--primary-color)" aria-hidden="true" /> +91 999 999 9999</p>
+            <p><Mail size={14} color="var(--primary-color)" aria-hidden="true" /> support@punyam.store</p>
+            <p><MapPin size={14} color="var(--primary-color)" aria-hidden="true" /> Kerala, India</p>
             <div className={styles.footerSocial}>
-              <a href="#"><FaInstagram size={18} /></a>
-              <a href="#"><FaYoutube size={18} /></a>
-              <a href="#"><FaFacebook size={18} /></a>
-              <a href="#"><FaWhatsapp size={18} /></a>
-              <a href="#"><FaTelegram size={18} /></a>
+              <a href="#" aria-label="Instagram"><FaInstagram size={18} /></a>
+              <a href="#" aria-label="YouTube"><FaYoutube size={18} /></a>
+              <a href="#" aria-label="Facebook"><FaFacebook size={18} /></a>
+              <a href="#" aria-label="WhatsApp"><FaWhatsapp size={18} /></a>
+              <a href="#" aria-label="Telegram"><FaTelegram size={18} /></a>
             </div>
           </div>
         </div>
         <div className={styles.footerBottom}>
           <p>© 2026 empireae. All Rights Reserved.</p>
-          <p>Designed with ❤️ for a Spiritual World</p>
+          <p>Crafted for a Spiritual World</p>
         </div>
       </div>
     </footer>

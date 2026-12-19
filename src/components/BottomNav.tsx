@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, ShoppingBag, Sparkles, User } from "lucide-react";
+import { Home, ShoppingBag, Sun, User } from "lucide-react";
 import "./BottomNav.css";
 
 export default function BottomNav() {
@@ -11,7 +11,7 @@ export default function BottomNav() {
   const navItems = [
     { name: "Home", href: "/", icon: Home },
     { name: "Store", href: "/shop", icon: ShoppingBag },
-    { name: "Astrology", href: "/services", icon: Sparkles },
+    { name: "Astrology", href: "/services", icon: Sun },
     { name: "Profile", href: "/dashboard", icon: User }, // /profile does not exist; dashboard sends guests to login
   ];
 

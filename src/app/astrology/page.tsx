@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from 'react';
-import { Sparkles, MapPin, Calendar, Clock, Loader2, ArrowRight, Moon, User, Star } from 'lucide-react';
+import { Sun, MapPin, Calendar, Clock, Loader2, ArrowRight, Moon, User, Star } from 'lucide-react';
 import styles from './astrology.module.css';
 
 const CITIES = [
@@ -174,7 +174,7 @@ export default function AstrologyPage() {
       <div className={`text-center ${styles.heroSection}`}>
         <div className={styles.subtitle}>
           <span className={styles.line}></span> 
-          <Sparkles size={16} />
+          <Sun size={16} />
           ASTROLOGY 
           <span className={styles.line}></span>
         </div>

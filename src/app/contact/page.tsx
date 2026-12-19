@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { MapPin, Phone, Mail } from "lucide-react";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -190,7 +191,7 @@ export default function ContactPage() {
             </p>
             
             <div style={{ display: "flex", gap: "16px", marginBottom: "24px" }}>
-              <div style={{ fontSize: "24px" }}>📍</div>
+              <div style={{ color: "var(--primary-color)", flexShrink: 0, marginTop: "2px" }}><MapPin size={22} aria-hidden="true" /></div>
               <div>
                 <h4 style={{ fontSize: "16px", marginBottom: "4px", fontWeight: "600" }}>Headquarters</h4>
                 <p style={{ color: "var(--text-muted)", fontSize: "14px", lineHeight: "1.6" }}>108 Spiritual Vihar, Temple Road<br />Rishikesh, Uttarakhand 249201<br />India</p>
@@ -198,7 +199,7 @@ export default function ContactPage() {
             </div>
             
             <div style={{ display: "flex", gap: "16px", marginBottom: "24px" }}>
-              <div style={{ fontSize: "24px" }}>📞</div>
+              <div style={{ color: "var(--primary-color)", flexShrink: 0, marginTop: "2px" }}><Phone size={22} aria-hidden="true" /></div>
               <div>
                 <h4 style={{ fontSize: "16px", marginBottom: "4px", fontWeight: "600" }}>Phone Support</h4>
                 <p style={{ color: "var(--text-muted)", fontSize: "14px" }}>+91 98765 43210 (Mon-Sat, 9AM-6PM)</p>
@@ -206,7 +207,7 @@ export default function ContactPage() {
             </div>
             
             <div style={{ display: "flex", gap: "16px", marginBottom: "24px" }}>
-              <div style={{ fontSize: "24px" }}>✉️</div>
+              <div style={{ color: "var(--primary-color)", flexShrink: 0, marginTop: "2px" }}><Mail size={22} aria-hidden="true" /></div>
               <div>
                 <h4 style={{ fontSize: "16px", marginBottom: "4px", fontWeight: "600" }}>Email Us</h4>
                 <p style={{ color: "var(--text-muted)", fontSize: "14px" }}>support@punyam.com</p>

@@ -16,11 +16,17 @@
   padding: 0;
 }
 
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
 body {
   background-color: var(--bg-color);
   color: var(--text-main);
   font-family: 'Inter', sans-serif;
   line-height: 1.6;
+  overflow-x: clip;
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -127,9 +133,11 @@ input:focus, textarea:focus {
 .product-slider {
   display: flex;
   overflow-x: auto;
-  gap: 1.5rem;
+  gap: 1.25rem;
   padding-bottom: 1rem;
   scrollbar-width: thin;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
 }
 
 .product-slider::-webkit-scrollbar {
@@ -149,6 +157,7 @@ input:focus, textarea:focus {
 .product-slider > div {
   flex: 0 0 260px; /* fixed width for cards in slider */
   max-width: 80vw; /* ensure it doesn't exceed screen width on very small devices */
+  scroll-snap-align: start;
 }
 
 .btn {

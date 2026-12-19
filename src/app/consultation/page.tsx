@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, Star, Clock } from "lucide-react";
+import { Calendar, Star, Clock, User } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
 import BookingModal from "../../components/BookingModal";
 
@@ -105,7 +105,7 @@ export default function ConsultationPage() {
               <div style={{ width: '80px', height: '80px', borderRadius: '50%', backgroundColor: '#f5f5f5', margin: '0 auto 15px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 {astro.profile_image
                   ? <img src={astro.profile_image} alt={astro.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  : <span style={{ fontSize: '32px' }}>👨‍⚕️</span>
+                  : <User size={34} color="var(--primary-color)" aria-hidden="true" />
                 }
               </div>
               <h3 style={{ fontSize: '20px', marginBottom: '5px' }}>{astro.name}</h3>

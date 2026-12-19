@@ -10,7 +10,7 @@ import {
   Globe,
   Loader2,
   MapPin,
-  Sparkles,
+  Sun,
   User,
   ArrowRight,
 } from 'lucide-react';
@@ -356,7 +356,7 @@ function HoroscopeReportContent() {
                   marginBottom: '8px',
                 }}
               >
-                <Sparkles size={15} /> Dynamic Vedic Horoscope Generator
+                <Sun size={15} /> Dynamic Vedic Horoscope Generator
               </div>
               <h1 style={{ fontSize: '28px', marginBottom: '8px' }}>
                 Enter Birth Details to Generate Report

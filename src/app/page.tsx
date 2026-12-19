@@ -1,9 +1,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { Play, ArrowRight } from "lucide-react";
+import { Play, Star } from "lucide-react";
 import { FaInstagram, FaYoutube, FaFacebook, FaWhatsapp, FaTelegram } from "react-icons/fa";
 import { getProducts } from "../lib/woocommerce";
+import HeroSlider from "../components/HeroSlider";
 
 export default async function Home() {
   let featuredProducts: any[] = [];
@@ -18,28 +19,7 @@ export default async function Home() {
   return (
     <div className={styles.main}>
       {/* HERO SECTION */}
-      <section className={styles.hero}>
-        <div className={styles.heroOverlay}></div>
-        <img src="/hero_bg.png" alt="Spiritual Background" className={styles.heroBg} />
-        
-        <div className={`container ${styles.heroContent}`}>
-          <div className={styles.heroText}>
-            <div className={styles.heroSubtitle}>
-              <span className={styles.line}></span>
-              Discover. Connect. Elevate.
-              <span className={styles.line}></span>
-            </div>
-            <h1 className={styles.heroTitle}>A WORLD OF<br />SPIRITUALITY</h1>
-            <h2 className={styles.heroTagline}>All You Need. All in Punyam.</h2>
-            <p className={styles.heroDesc}>
-              Punyam is your one-stop destination for authentic spiritual products, astrology services, sacred journeys, enriching literature, cultural programs and a vibrant spiritual community.
-            </p>
-            <div className={styles.heroActions}>
-              <Link href="/consultation" className="btn btn-primary" style={{ backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000', border: 'none' }}>BOOK CONSULTATION</Link>
-            </div>
-          </div>
-        </div>
-      </section>
+      <HeroSlider />
 
       {/* LATEST VIDEOS SECTION */}
       <section className={`section-padding ${styles.videosSection}`}>
@@ -94,7 +74,7 @@ export default async function Home() {
       </section>
 
       {/* FEATURED PRODUCTS SECTION */}
-      <section className={`section-padding`}>
+      <section id="featured-products" className={`section-padding`}>
         <div className="container">
           <div className={styles.sectionHeader}>
             <div>
@@ -193,7 +173,11 @@ export default async function Home() {
                 <img src="/avatar_1.png" alt="Anitha R." />
                 <div>
                   <h4>Anitha R.</h4>
-                  <div className={styles.stars}>⭐⭐⭐⭐⭐</div>
+                  <div className={styles.stars} aria-label="5 out of 5 stars">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} size={12} fill="var(--primary-color)" color="var(--primary-color)" />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -206,7 +190,11 @@ export default async function Home() {
                 <img src="/avatar_2.png" alt="Ramesh K." />
                 <div>
                   <h4>Ramesh K.</h4>
-                  <div className={styles.stars}>⭐⭐⭐⭐⭐</div>
+                  <div className={styles.stars} aria-label="5 out of 5 stars">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} size={12} fill="var(--primary-color)" color="var(--primary-color)" />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -219,7 +207,11 @@ export default async function Home() {
                 <img src="/avatar_1.png" alt="Vijay S." />
                 <div>
                   <h4>Vijay S.</h4>
-                  <div className={styles.stars}>⭐⭐⭐⭐⭐</div>
+                  <div className={styles.stars} aria-label="5 out of 5 stars">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} size={12} fill="var(--primary-color)" color="var(--primary-color)" />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -232,7 +224,11 @@ export default async function Home() {
                 <img src="/avatar_2.png" alt="Meera Iyer" />
                 <div>
                   <h4>Meera Iyer</h4>
-                  <div className={styles.stars}>⭐⭐⭐⭐⭐</div>
+                  <div className={styles.stars} aria-label="5 out of 5 stars">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} size={12} fill="var(--primary-color)" color="var(--primary-color)" />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

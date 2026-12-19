@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect, useSyncExternalStore } from "react";
-import { User, Menu, X } from "lucide-react";
+import { User, Menu, X, Truck } from "lucide-react";
 import CartIcon from "./CartIcon";
 import { useCart } from "../context/CartContext";
 import styles from "./components.module.css";
@@ -60,7 +60,38 @@ export default function Header() {
   }, []);
 
   return (
-    <header className={styles.header}>
+    <>
+      <div
+        className={styles.marqueeBar}
+        role="region"
+        aria-label="Store announcements"
+        data-html2canvas-ignore="true"
+      >
+        <div className={styles.marqueeTrack}>
+          <div className={styles.marqueeGroup}>
+            <span className={styles.marqueeItem}><Truck size={13} strokeWidth={2.2} aria-hidden="true" /> Free Shipping Over ₹499</span>
+            <span aria-hidden="true">•</span>
+            <span className={styles.marqueeItem}>Authentic Spiritual Products</span>
+            <span aria-hidden="true">•</span>
+            <span className={styles.marqueeItem}><Truck size={13} strokeWidth={2.2} aria-hidden="true" /> Free Shipping Over ₹499</span>
+            <span aria-hidden="true">•</span>
+            <span className={styles.marqueeItem}>Verified Vedic Astrologers</span>
+            <span aria-hidden="true">•</span>
+          </div>
+          <div className={styles.marqueeGroup} aria-hidden="true">
+            <span className={styles.marqueeItem}><Truck size={13} strokeWidth={2.2} /> Free Shipping Over ₹499</span>
+            <span>•</span>
+            <span className={styles.marqueeItem}>Authentic Spiritual Products</span>
+            <span>•</span>
+            <span className={styles.marqueeItem}><Truck size={13} strokeWidth={2.2} /> Free Shipping Over ₹499</span>
+            <span>•</span>
+            <span className={styles.marqueeItem}>Verified Vedic Astrologers</span>
+            <span>•</span>
+          </div>
+        </div>
+      </div>
+
+      <header className={styles.header}>
       <div className={`container ${styles.headerContainer}`}>
         <div className={styles.logo}>
           <Link href="/">
@@ -126,5 +157,6 @@ export default function Header() {
         </div>
       </div>
     </header>
+    </>
   );
 }

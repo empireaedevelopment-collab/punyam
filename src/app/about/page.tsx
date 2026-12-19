@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { Eye, Target, ShieldCheck, Users, Leaf, HeartHandshake } from "lucide-react";
 
 export default function AboutPage() {
   return (
@@ -22,14 +23,14 @@ export default function AboutPage() {
       {/* Mission & Vision */}
       <div className="grid-2" style={{ gap: "40px", marginBottom: "80px" }}>
         <div style={{ backgroundColor: "var(--white)", padding: "40px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
-          <div style={{ fontSize: "clamp(24px, 6.5vw, 32px)", marginBottom: "16px" }}>👁️</div>
+          <div style={{ marginBottom: "16px", color: "var(--primary-color)" }}><Eye size={32} aria-hidden="true" /></div>
           <h3 style={{ fontSize: "24px", fontFamily: "var(--font-playfair)", marginBottom: "16px" }}>Our Vision</h3>
           <p style={{ color: "var(--text-muted)", lineHeight: "1.7" }}>
             To create a globally recognized ecosystem where the timeless wisdom of ancient traditions seamlessly merges with modern convenience, fostering a community of enlightened and empowered individuals.
           </p>
         </div>
         <div style={{ backgroundColor: "var(--white)", padding: "40px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
-          <div style={{ fontSize: "clamp(24px, 6.5vw, 32px)", marginBottom: "16px" }}>🎯</div>
+          <div style={{ marginBottom: "16px", color: "var(--primary-color)" }}><Target size={32} aria-hidden="true" /></div>
           <h3 style={{ fontSize: "24px", fontFamily: "var(--font-playfair)", marginBottom: "16px" }}>Our Mission</h3>
           <p style={{ color: "var(--text-muted)", lineHeight: "1.7" }}>
             To curate the highest quality spiritual goods, partner with the most authentic astrologers, and organize the most transformative yatras, all while giving back to the community and supporting traditional artisans.
@@ -42,13 +43,13 @@ export default function AboutPage() {
         <h2 style={{ fontSize: "clamp(24px, 6.5vw, 32px)", fontFamily: "var(--font-playfair)", marginBottom: "40px" }}>Our Core Values</h2>
         <div className="grid-4" style={{ gap: "24px" }}>
           {[
-            { icon: "✨", title: "Authenticity", desc: "100% genuine products and verified spiritual experts." },
-            { icon: "🤝", title: "Community", desc: "Building meaningful connections through shared beliefs." },
-            { icon: "🌿", title: "Sustainability", desc: "Eco-friendly packaging and support for local artisans." },
-            { icon: "🙏", title: "Devotion", desc: "Every service we provide is rooted in deep reverence." }
+            { icon: <ShieldCheck size={28} color="var(--primary-color)" aria-hidden="true" />, title: "Authenticity", desc: "100% genuine products and verified spiritual experts." },
+            { icon: <Users size={28} color="var(--primary-color)" aria-hidden="true" />, title: "Community", desc: "Building meaningful connections through shared beliefs." },
+            { icon: <Leaf size={28} color="var(--primary-color)" aria-hidden="true" />, title: "Sustainability", desc: "Eco-friendly packaging and support for local artisans." },
+            { icon: <HeartHandshake size={28} color="var(--primary-color)" aria-hidden="true" />, title: "Devotion", desc: "Every service we provide is rooted in deep reverence." }
           ].map((value, index) => (
             <div key={index} style={{ padding: "24px", backgroundColor: "#f9f9f9", borderRadius: "8px" }}>
-              <div style={{ fontSize: "28px", marginBottom: "12px" }}>{value.icon}</div>
+              <div style={{ marginBottom: "12px", display: "flex", justifyContent: "center" }}>{value.icon}</div>
               <h4 style={{ fontSize: "18px", fontFamily: "var(--font-playfair)", marginBottom: "8px" }}>{value.title}</h4>
               <p style={{ color: "var(--text-muted)", fontSize: "14px" }}>{value.desc}</p>
             </div>

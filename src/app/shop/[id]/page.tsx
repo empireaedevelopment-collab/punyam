@@ -1,6 +1,6 @@
 import { getProductById, mockProducts } from "../../../lib/wordpress";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Truck, ShieldCheck, RotateCcw } from "lucide-react";
 import AddToCartButton from "../../../components/AddToCartButton";
 
 export async function generateStaticParams() {
@@ -50,9 +50,9 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           />
           
           <div style={{ backgroundColor: "var(--bg-color)", padding: "24px", borderRadius: "8px", fontSize: "13px", color: "var(--text-muted)" }}>
-            <p style={{ marginBottom: "8px" }}><strong>🚚 Fast Delivery:</strong> Ships within 24-48 hours across India.</p>
-            <p style={{ marginBottom: "8px" }}><strong>🛡️ Authentic:</strong> 100% genuine and blessed products.</p>
-            <p><strong>🔄 Returns:</strong> Easy 7-day return policy.</p>
+            <p style={{ marginBottom: "8px", display: "flex", alignItems: "center", gap: "8px" }}><Truck size={16} color="var(--primary-color)" aria-hidden="true" /><span><strong>Fast Delivery:</strong> Ships within 24-48 hours across India.</span></p>
+            <p style={{ marginBottom: "8px", display: "flex", alignItems: "center", gap: "8px" }}><ShieldCheck size={16} color="var(--primary-color)" aria-hidden="true" /><span><strong>Authentic:</strong> 100% genuine and blessed products.</span></p>
+            <p style={{ display: "flex", alignItems: "center", gap: "8px" }}><RotateCcw size={16} color="var(--primary-color)" aria-hidden="true" /><span><strong>Returns:</strong> Easy 7-day return policy.</span></p>
           </div>
         </div>
       </div>

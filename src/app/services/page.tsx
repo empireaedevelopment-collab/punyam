@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Sun, Mountain } from "lucide-react";
 
 export default function ServicesPage() {
   return (
@@ -15,7 +16,7 @@ export default function ServicesPage() {
 
       <div className="grid-2" style={{ marginTop: "60px" }}>
         <div style={{ backgroundColor: "var(--white)", padding: "40px", borderRadius: "8px", border: "1px solid var(--border-color)", textAlign: "center" }}>
-          <div style={{ fontSize: "clamp(28px, 8vw, 40px)", marginBottom: "16px" }}>✨</div>
+          <div style={{ marginBottom: "16px", display: "flex", justifyContent: "center", color: "var(--primary-color)" }}><Sun size={36} aria-hidden="true" /></div>
           <h3 style={{ fontSize: "20px", fontFamily: "var(--font-playfair)", marginBottom: "12px" }}>Astrology</h3>
           <p style={{ color: "var(--text-muted)", marginBottom: "24px" }}>
             Get accurate horoscope readings, daily panchang, and personalized astrological guidance powered by expert astrologers.
@@ -24,7 +25,7 @@ export default function ServicesPage() {
         </div>
         
         <div style={{ backgroundColor: "var(--white)", padding: "40px", borderRadius: "8px", border: "1px solid var(--border-color)", textAlign: "center" }}>
-          <div style={{ fontSize: "clamp(28px, 8vw, 40px)", marginBottom: "16px" }}>🏔️</div>
+          <div style={{ marginBottom: "16px", display: "flex", justifyContent: "center", color: "var(--primary-color)" }}><Mountain size={36} aria-hidden="true" /></div>
           <h3 style={{ fontSize: "20px", fontFamily: "var(--font-playfair)", marginBottom: "12px" }}>Yatra Bookings</h3>
           <p style={{ color: "var(--text-muted)", marginBottom: "24px" }}>
             Embark on sacred journeys and pilgrimages across India with our curated travel packages and trusted operators.
