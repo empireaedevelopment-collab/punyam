@@ -113,15 +113,21 @@
   display: none;
 }
 
+.logo a {
+  display: inline-flex;
+  align-items: center;
+}
+
 .logo img {
   display: block;
-  width: 76px;
-  height: 76px;
+  width: 82px;
+  height: 82px;
   border-radius: 50%;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 6px;
   background-color: #ffffff;
-  border: 1px solid var(--border-color);
-  box-shadow: 0 2px 10px rgba(156, 108, 38, 0.12);
+  border: 1.5px solid #d6b681;
+  box-shadow: 0 2px 10px rgba(156, 108, 38, 0.14);
 }
 
 .nav ul {
@@ -201,11 +207,13 @@
 
 .footerLogoLink {
   display: inline-block;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .footerBrand img {
-  height: 84px;
+  display: block;
+  width: 170px;
+  height: auto;
   object-fit: contain;
   mix-blend-mode: multiply;
 }
@@ -507,8 +515,9 @@
 
 @media (max-width: 768px) {
   .logo img {
-    width: 56px;
-    height: 56px;
+    width: 60px;
+    height: 60px;
+    padding: 4px;
   }
   .desktopOnly {
     display: none;

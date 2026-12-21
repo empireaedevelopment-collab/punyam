@@ -33,7 +33,7 @@ export const ASTROLOGY_SERVICES: AstrologyServiceMeta[] = [
     description:
       'Speak live with verified Vedic astrologers in Malayalam, English, Hindi, or Tamil for personalized guidance.',
     ctaLabel: 'BOOK CONSULTATION',
-    href: '/astrology/video-consultation',
+    href: '/consultation',
     icon: 'video',
   },
   {
@@ -42,7 +42,7 @@ export const ASTROLOGY_SERVICES: AstrologyServiceMeta[] = [
     description:
       'Calculate your Janma Kundali, planetary positions, Nakshatra insights, and auspicious daily timings.',
     ctaLabel: 'OPEN ASTROLOGY',
-    href: '/astrology/birth-chart',
+    href: '/astrology',
     icon: 'sun',
   },
 ];
