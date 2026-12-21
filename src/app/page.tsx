@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { Play, Star, Users, ArrowRight } from "lucide-react";
+import { Play, Star, Users, ArrowRight, FileText, Video, Sun } from "lucide-react";
 import { FaInstagram, FaYoutube, FaFacebook, FaWhatsapp, FaTelegram } from "react-icons/fa";
 import { getProducts } from "../lib/woocommerce";
 import HeroSlider from "../components/HeroSlider";
@@ -58,6 +58,63 @@ export default async function Home() {
                 Products are currently being updated. Please check back later.
               </div>
             )}
+          </div>
+        </div>
+      </section>
+
+      {/* EXPLORE ASTROLOGY SECTION */}
+      <section className={`section-padding ${styles.astrologyExploreSection}`} aria-label="Explore Astrology">
+        <div className="container">
+          <div className={styles.sectionHeader}>
+            <div>
+              <div className={styles.sectionSubtitle}>VEDIC ASTROLOGY</div>
+              <h2 className={styles.sectionTitle}>Explore Astrology</h2>
+            </div>
+            <Link href="/astrology" className="btn btn-outline">EXPLORE ASTROLOGY</Link>
+          </div>
+
+          <div className={styles.astrologyExploreGrid}>
+            <Link href="/astrology/instant-report" className={styles.astrologyExploreCard}>
+              <div className={styles.astrologyExploreIcon}>
+                <FileText size={22} aria-hidden="true" />
+              </div>
+              <h3 className={styles.astrologyExploreTitle}>Instant Astrology Report</h3>
+              <p className={styles.astrologyExploreDesc}>
+                Generate a detailed 10-chapter Vedic horoscope PDF instantly with Lagna, Navamsa, Dasha, and remedies.
+              </p>
+              <span className={styles.astrologyExploreLink}>
+                <span>GET INSTANT REPORT</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </span>
+            </Link>
+
+            <Link href="/consultation" className={styles.astrologyExploreCard}>
+              <div className={styles.astrologyExploreIcon}>
+                <Video size={22} aria-hidden="true" />
+              </div>
+              <h3 className={styles.astrologyExploreTitle}>1-on-1 Video Consultation</h3>
+              <p className={styles.astrologyExploreDesc}>
+                Speak live with verified Vedic astrologers in Malayalam, English, Hindi, or Tamil for personalized guidance.
+              </p>
+              <span className={styles.astrologyExploreLink}>
+                <span>BOOK CONSULTATION</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </span>
+            </Link>
+
+            <Link href="/astrology" className={styles.astrologyExploreCard}>
+              <div className={styles.astrologyExploreIcon}>
+                <Sun size={22} aria-hidden="true" />
+              </div>
+              <h3 className={styles.astrologyExploreTitle}>Birth Chart &amp; Kundali</h3>
+              <p className={styles.astrologyExploreDesc}>
+                Calculate your Janma Kundali, planetary positions, Nakshatra insights, and auspicious daily timings.
+              </p>
+              <span className={styles.astrologyExploreLink}>
+                <span>OPEN ASTROLOGY</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </span>
+            </Link>
           </div>
         </div>
       </section>
