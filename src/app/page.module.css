@@ -876,10 +876,31 @@
   color: var(--white);
 }
 
+.categoriesMarqueeViewport {
+  width: 100%;
+}
+
 .categoriesGrid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 20px;
+}
+
+.categoriesTrack {
+  display: contents;
+}
+
+.categoriesTrackDuplicate {
+  display: none;
+}
+
+@keyframes categoriesMarquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
 }
 
 .categoryItem {
@@ -1304,19 +1325,39 @@
   .categoriesTitle {
     font-size: 18px;
   }
+  .categoriesMarqueeViewport {
+    overflow: hidden;
+    width: 100%;
+  }
   .categoriesGrid {
     display: flex;
     flex-wrap: nowrap;
-    overflow-x: auto;
-    gap: 12px;
+    width: max-content;
+    gap: 0;
     padding-bottom: 4px;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    -webkit-overflow-scrolling: touch;
-    scroll-snap-type: x proximity;
+    animation: categoriesMarquee 22s linear infinite;
   }
-  .categoriesGrid::-webkit-scrollbar {
-    display: none;
+  .categoriesMarqueeViewport:hover .categoriesGrid,
+  .categoriesMarqueeViewport:active .categoriesGrid {
+    animation-play-state: paused;
+  }
+  .categoriesTrack,
+  .categoriesTrackDuplicate {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 12px;
+    padding-right: 12px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .categoriesGrid {
+      animation: none;
+    }
+    .categoriesMarqueeViewport {
+      overflow-x: auto;
+    }
+    .categoriesTrackDuplicate {
+      display: none;
+    }
   }
   .categoryItem {
     flex: 0 0 68px;

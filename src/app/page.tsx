@@ -46,15 +46,29 @@ export default async function Home() {
               </Link>
             </div>
 
-            <div className={styles.categoriesGrid}>
-              {HOMEPAGE_CATEGORIES.map((category) => (
-                <Link key={category.name} href={category.href} className={styles.categoryItem}>
-                  <div className={styles.categoryCircle}>
-                    <img src={category.image} alt={category.name} />
-                  </div>
-                  <span className={styles.categoryName}>{category.name}</span>
-                </Link>
-              ))}
+            <div className={styles.categoriesMarqueeViewport}>
+              <div className={styles.categoriesGrid}>
+                <div className={styles.categoriesTrack}>
+                  {HOMEPAGE_CATEGORIES.map((category) => (
+                    <Link key={category.name} href={category.href} className={styles.categoryItem}>
+                      <div className={styles.categoryCircle}>
+                        <img src={category.image} alt={category.name} />
+                      </div>
+                      <span className={styles.categoryName}>{category.name}</span>
+                    </Link>
+                  ))}
+                </div>
+                <div className={styles.categoriesTrackDuplicate} aria-hidden="true">
+                  {HOMEPAGE_CATEGORIES.map((category) => (
+                    <Link key={`${category.name}-dup`} href={category.href} tabIndex={-1} className={styles.categoryItem}>
+                      <div className={styles.categoryCircle}>
+                        <img src={category.image} alt="" />
+                      </div>
+                      <span className={styles.categoryName}>{category.name}</span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
