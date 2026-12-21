@@ -1530,7 +1530,7 @@ export async function exportPremiumHoroscopePdf(
 
   // Preload Punyam logo + rasterize North/South Kundli charts & QR code via native browser SVG engine
   const [logoDataUrl, qrDataUrl, northPng, southPng] = await Promise.all([
-    fetchImageAsDataUrl('/logo.png'),
+    fetchImageAsDataUrl('/logoo.jpeg'),
     svgMarkupToPngDataUrl(buildQrSvgMarkup(localized.meta.verificationUrl, 144), 144, 144),
     svgMarkupToPngDataUrl(
       buildNorthChartSvgMarkup(localized.ascendant.signIndex, localized.planets, language),
