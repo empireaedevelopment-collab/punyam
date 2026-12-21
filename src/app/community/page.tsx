@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -9,6 +9,8 @@ import {
   Compass,
   CheckCircle2,
   ArrowRight,
+  Calendar,
+  MapPin,
 } from "lucide-react";
 import {
   FaInstagram,
@@ -45,11 +47,49 @@ const OFFICIAL_CHANNELS = [
   { icon: FaTelegram, name: "Telegram", handle: "Punyam Community" },
 ];
 
+interface CommunityEvent {
+  id: number | string;
+  title: string;
+  description?: string;
+  event_date?: string;
+  date?: string;
+  event_time?: string;
+  time?: string;
+  location?: string;
+  category?: string;
+}
+
 export default function CommunityPage() {
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [interest, setInterest] = useState("Spiritual Discussions");
   const [submitted, setSubmitted] = useState(false);
+  const [events, setEvents] = useState<CommunityEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/backend/events/?upcoming=true", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!active) return;
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.results)
+            ? data.results
+            : [];
+        setEvents(list);
+      })
+      .catch(() => {
+        if (active) setEvents([]);
+      })
+      .finally(() => {
+        if (active) setEventsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -96,6 +136,62 @@ export default function CommunityPage() {
           );
         })}
       </div>
+
+      <section className={styles.eventsSection} aria-label="Upcoming Community Events">
+        <div className={styles.eventsHeader}>
+          <div>
+            <div className="sectionSubtitle">COMMUNITY EVENTS</div>
+            <h2>Upcoming Events</h2>
+          </div>
+          <span className={styles.eventsStatusPill}>Upcoming</span>
+        </div>
+
+        {eventsLoading ? (
+          <div className={styles.eventsEmptyCard}>
+            <p>Loading upcoming events...</p>
+          </div>
+        ) : events.length > 0 ? (
+          <div className={styles.eventsGrid}>
+            {events.map((ev) => {
+              const dateLabel = ev.event_date || ev.date || "Upcoming";
+              const timeLabel = ev.event_time || ev.time;
+              return (
+                <article key={ev.id} className={styles.eventCard}>
+                  <div className={styles.eventCardTop}>
+                    <span className={styles.eventBadge}>{ev.category || "Upcoming"}</span>
+                    <span className={styles.eventDate}>
+                      <Calendar size={14} aria-hidden="true" />
+                      <span>
+                        {dateLabel}
+                        {timeLabel ? ` • ${timeLabel}` : ""}
+                      </span>
+                    </span>
+                  </div>
+                  <h3>{ev.title}</h3>
+                  {ev.description && <p className={styles.eventDesc}>{ev.description}</p>}
+                  {ev.location && (
+                    <div className={styles.eventLocation}>
+                      <MapPin size={14} aria-hidden="true" />
+                      <span>{ev.location}</span>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className={styles.eventsEmptyCard}>
+            <div className={styles.eventsEmptyIcon}>
+              <Calendar size={24} aria-hidden="true" />
+            </div>
+            <h3>Upcoming Events — Coming Soon</h3>
+            <p>
+              Spiritual gatherings, satsangs, and temple yatra events published from the backend
+              will appear here automatically.
+            </p>
+          </div>
+        )}
+      </section>
 
       <section className={styles.joinSection} aria-label="Join Punyam Community">
         <div className={styles.joinInfo}>

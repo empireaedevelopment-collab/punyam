@@ -71,6 +71,146 @@
   margin: 0;
 }
 
+.eventsSection {
+  margin-bottom: 64px;
+}
+
+.eventsHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.eventsHeader h2 {
+  font-family: var(--font-heading), serif;
+  font-size: 28px;
+  color: var(--text-dark);
+  margin: 6px 0 0;
+}
+
+.eventsStatusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background-color: #faf3e4;
+  border: 1px solid rgba(196, 154, 69, 0.35);
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.eventsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.eventCard {
+  background-color: var(--white);
+  border: 1px solid rgba(196, 154, 69, 0.24);
+  border-radius: 14px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 6px 20px rgba(45, 29, 10, 0.04);
+}
+
+.eventCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.eventBadge {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--primary-dark);
+  background-color: #faf3e4;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.eventDate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.eventCard h3 {
+  font-family: var(--font-heading), serif;
+  font-size: 19px;
+  color: var(--text-dark);
+  margin: 4px 0 0;
+}
+
+.eventDesc {
+  font-size: 14px;
+  color: var(--text-muted);
+  line-height: 1.6;
+  margin: 0;
+}
+
+.eventLocation {
+  margin-top: auto;
+  padding-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-dark);
+}
+
+.eventsEmptyCard {
+  background-color: var(--white);
+  border: 1px dashed rgba(196, 154, 69, 0.4);
+  border-radius: 16px;
+  padding: 36px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.eventsEmptyIcon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: #faf3e4;
+  color: var(--primary-dark);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.eventsEmptyCard h3 {
+  font-family: var(--font-heading), serif;
+  font-size: 21px;
+  color: var(--text-dark);
+  margin: 0;
+}
+
+.eventsEmptyCard p {
+  font-size: 14.5px;
+  color: var(--text-muted);
+  max-width: 520px;
+  line-height: 1.6;
+  margin: 0;
+}
+
 .joinSection {
   display: grid;
   grid-template-columns: 1.1fr 0.9fr;
@@ -263,6 +403,9 @@
   .pillarsGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .eventsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .joinSection {
     grid-template-columns: 1fr;
     padding: 28px 24px;
@@ -280,6 +423,13 @@
     grid-template-columns: 1fr;
     gap: 14px;
     margin-bottom: 40px;
+  }
+  .eventsSection {
+    margin-bottom: 44px;
+  }
+  .eventsGrid {
+    grid-template-columns: 1fr;
+    gap: 14px;
   }
   .joinSection {
     padding: 22px 18px;
