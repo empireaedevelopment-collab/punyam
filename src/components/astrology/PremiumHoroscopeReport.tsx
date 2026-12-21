@@ -253,7 +253,7 @@ export default function PremiumHoroscopeReportView({
               <div className={styles.coverHeaderBar}>
                 <div className={styles.coverHeaderBrand}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/logo.png" alt="Punyam Logo" className={styles.coverHeaderLogo} />
+                  <img src="/logoo.jpeg" alt="Punyam Logo" className={styles.coverHeaderLogo} />
                   <div className={styles.coverBrandText}>
                     <div className={styles.coverBrandEyebrow}>{copy.cover.eyebrow}</div>
                     <div className={styles.coverBrandTagline}>
