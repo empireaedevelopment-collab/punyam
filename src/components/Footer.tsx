@@ -9,23 +9,29 @@ export default function Footer() {
       <div className="container">
         <div className={styles.footerTop}>
           <div className={styles.footerBrand}>
-            <img src="/logo.png" alt="Punyam Store" />
+            <Link href="/" className={styles.footerLogoLink}>
+              <img src="/logo.png" alt="Punyam Store" />
+            </Link>
             <p>Your trusted companion on the path of spirituality, culture and wisdom.</p>
           </div>
           <div className={styles.footerLinks}>
             <h4>QUICK LINKS</h4>
             <ul>
               <li><Link href="/shop">Shop</Link></li>
-              <li><Link href="/astrology">Astrology Report</Link></li>
+              <li><Link href="/astrology">Astrology</Link></li>
+              <li><Link href="/astrology/instant-report">Instant Report</Link></li>
               <li><Link href="/consultation">Consultation</Link></li>
               <li><Link href="/cart">Cart</Link></li>
-              <li><Link href="/checkout">Checkout</Link></li>
               <li><Link href="/dashboard">My Dashboard</Link></li>
             </ul>
           </div>
           <div className={styles.footerLinks}>
-            <h4>CUSTOMER CARE</h4>
+            <h4>EXPLORE &amp; CARE</h4>
             <ul>
+              <li><Link href="/about">About Us</Link></li>
+              <li><Link href="/services">Services</Link></li>
+              <li><Link href="/community">Community</Link></li>
+              <li><Link href="/policies">Policies</Link></li>
               <li><Link href="/contact">Contact Us</Link></li>
             </ul>
           </div>
@@ -35,11 +41,11 @@ export default function Footer() {
             <p><Mail size={14} color="var(--primary-color)" aria-hidden="true" /> support@punyam.store</p>
             <p><MapPin size={14} color="var(--primary-color)" aria-hidden="true" /> Kerala, India</p>
             <div className={styles.footerSocial}>
-              <a href="#" aria-label="Instagram"><FaInstagram size={18} /></a>
-              <a href="#" aria-label="YouTube"><FaYoutube size={18} /></a>
-              <a href="#" aria-label="Facebook"><FaFacebook size={18} /></a>
-              <a href="#" aria-label="WhatsApp"><FaWhatsapp size={18} /></a>
-              <a href="#" aria-label="Telegram"><FaTelegram size={18} /></a>
+              <Link href="/community" aria-label="Instagram"><FaInstagram size={16} aria-hidden="true" /></Link>
+              <Link href="/community" aria-label="YouTube"><FaYoutube size={16} aria-hidden="true" /></Link>
+              <Link href="/community" aria-label="Facebook"><FaFacebook size={16} aria-hidden="true" /></Link>
+              <Link href="/community" aria-label="WhatsApp"><FaWhatsapp size={16} aria-hidden="true" /></Link>
+              <Link href="/community" aria-label="Telegram"><FaTelegram size={16} aria-hidden="true" /></Link>
             </div>
           </div>
         </div>

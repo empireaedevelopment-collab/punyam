@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect, useSyncExternalStore } from "react";
-import { User, Menu, X, Truck } from "lucide-react";
+import { User, Menu, X, Truck, ChevronDown } from "lucide-react";
 import CartIcon from "./CartIcon";
 import { useCart } from "../context/CartContext";
 import styles from "./components.module.css";
@@ -39,24 +39,43 @@ export default function Header() {
   const pathname = usePathname();
   const { clearActiveCartOnLogout } = useCart();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isAstrologyOpen, setIsAstrologyOpen] = useState(false);
   const isLoggedIn = useSyncExternalStore(
     subscribeAuth,
     getAuthSnapshot,
     getServerAuthSnapshot
   );
 
-  // Re-sync auth UI on client-side route transitions (e.g. router.push("/") after login)
+  const closeMenu = () => {
+    setIsMenuOpen(false);
+    setIsAstrologyOpen(false);
+  };
+
+  // Re-sync auth UI on client-side route transitions
   useEffect(() => {
     window.dispatchEvent(new Event("auth-change"));
   }, [pathname]);
 
-  // Close menu on resize to desktop
+  // Close menu on resize to desktop or Escape key
   useEffect(() => {
     const handleResize = () => {
-      if (window.innerWidth > 768) setIsMenuOpen(false);
+      if (window.innerWidth > 768) {
+        setIsMenuOpen(false);
+        setIsAstrologyOpen(false);
+      }
     };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsMenuOpen(false);
+        setIsAstrologyOpen(false);
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   return (
@@ -99,25 +118,127 @@ export default function Header() {
           </Link>
         </div>
 
-        <nav className={`${styles.nav} ${isMenuOpen ? styles.navOpen : ''}`}>
+        <nav
+          id="primary-navigation"
+          className={`${styles.nav} ${isMenuOpen ? styles.navOpen : ''}`}
+          aria-label="Main navigation"
+        >
           <ul>
-            <li><Link href="/" onClick={() => setIsMenuOpen(false)}>Home</Link></li>
-            <li><Link href="/about" onClick={() => setIsMenuOpen(false)}>About</Link></li>
-            <li><Link href="/services" onClick={() => setIsMenuOpen(false)}>Services</Link></li>
-            <li><Link href="/products" onClick={() => setIsMenuOpen(false)}>Products</Link></li>
-            
-            <li className={styles.dropdown}>
-              <span className={styles.dropdownToggle}>Astrology ▾</span>
+            <li>
+              <Link
+                href="/"
+                className={pathname === "/" ? styles.navActive : undefined}
+                onClick={closeMenu}
+              >
+                Home
+              </Link>
+            </li>
+            <li>
+              <Link
+                href="/about"
+                className={pathname === "/about" ? styles.navActive : undefined}
+                onClick={closeMenu}
+              >
+                About
+              </Link>
+            </li>
+            <li>
+              <Link
+                href="/services"
+                className={pathname === "/services" ? styles.navActive : undefined}
+                onClick={closeMenu}
+              >
+                Services
+              </Link>
+            </li>
+            <li>
+              <Link
+                href="/products"
+                className={pathname.startsWith("/products") || pathname === "/shop" ? styles.navActive : undefined}
+                onClick={closeMenu}
+              >
+                Products
+              </Link>
+            </li>
+
+            <li className={`${styles.dropdown} ${isAstrologyOpen ? styles.dropdownOpen : ''}`}>
+              <button
+                type="button"
+                className={`${styles.dropdownToggle} ${
+                  pathname.startsWith("/astrology") || pathname === "/consultation"
+                    ? styles.navActive
+                    : ""
+                }`}
+                aria-expanded={isAstrologyOpen}
+                onClick={() => setIsAstrologyOpen((prev) => !prev)}
+              >
+                <span>Astrology</span>
+                <ChevronDown
+                  size={15}
+                  className={styles.dropdownChevron}
+                  aria-hidden="true"
+                />
+              </button>
               <ul className={styles.dropdownMenu}>
-                <li><Link href="/astrology/instant-report" onClick={() => setIsMenuOpen(false)}>Instant Astro Report</Link></li>
-                <li><Link href="/consultation" onClick={() => setIsMenuOpen(false)}>Book Consultation</Link></li>
+                <li>
+                  <Link
+                    href="/astrology/instant-report"
+                    className={pathname === "/astrology/instant-report" ? styles.navSubActive : undefined}
+                    onClick={closeMenu}
+                  >
+                    Instant Astro Report
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/consultation"
+                    className={pathname === "/consultation" ? styles.navSubActive : undefined}
+                    onClick={closeMenu}
+                  >
+                    Book Consultation
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/astrology"
+                    className={pathname === "/astrology" ? styles.navSubActive : undefined}
+                    onClick={closeMenu}
+                  >
+                    Birth Chart &amp; Kundali
+                  </Link>
+                </li>
                 {isLoggedIn && (
-                  <li><Link href="/dashboard" onClick={() => setIsMenuOpen(false)}>My Dashboard</Link></li>
+                  <li>
+                    <Link
+                      href="/dashboard"
+                      className={pathname === "/dashboard" ? styles.navSubActive : undefined}
+                      onClick={closeMenu}
+                    >
+                      My Dashboard
+                    </Link>
+                  </li>
                 )}
               </ul>
             </li>
-            
-            <li><Link href="/contact" onClick={() => setIsMenuOpen(false)}>Contact</Link></li>
+
+            <li>
+              <Link
+                href="/community"
+                className={pathname === "/community" ? styles.navActive : undefined}
+                onClick={closeMenu}
+              >
+                Community
+              </Link>
+            </li>
+            <li>
+              <Link
+                href="/contact"
+                className={pathname === "/contact" ? styles.navActive : undefined}
+                onClick={closeMenu}
+              >
+                Contact
+              </Link>
+            </li>
           </ul>
         </nav>
 
@@ -148,14 +269,24 @@ export default function Header() {
             </Link>
           )}
           <button 
-            className={styles.menuToggle} 
+            type="button"
+            className={`${styles.menuToggle} ${isMenuOpen ? styles.menuToggleOpen : ''}`} 
             onClick={() => setIsMenuOpen(!isMenuOpen)}
-            aria-label="Toggle Menu"
+            aria-label={isMenuOpen ? "Close Menu" : "Open Menu"}
+            aria-expanded={isMenuOpen}
+            aria-controls="primary-navigation"
           >
-            {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
+            {isMenuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
       </div>
+      {isMenuOpen && (
+        <div
+          className={styles.mobileBackdrop}
+          onClick={closeMenu}
+          aria-hidden="true"
+        />
+      )}
     </header>
     </>
   );
