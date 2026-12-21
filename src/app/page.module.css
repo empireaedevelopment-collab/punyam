@@ -825,6 +825,110 @@
   color: var(--text-muted);
 }
 
+/* Categories Section */
+.categoriesSection {
+  padding: 40px 0 12px;
+  background-color: var(--bg-color);
+}
+
+.categoriesBox {
+  background-color: var(--white);
+  border: 1px solid rgba(196, 154, 69, 0.22);
+  border-radius: 24px;
+  padding: 32px 32px 36px;
+  box-shadow: 0 8px 24px rgba(45, 29, 10, 0.04);
+}
+
+.categoriesHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 28px;
+}
+
+.categoriesTitle {
+  font-family: var(--font-heading), serif;
+  font-size: 30px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin: 0;
+  line-height: 1.2;
+}
+
+.categoriesViewAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--primary-dark);
+  text-decoration: none;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background-color: #faf3e4;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.categoriesViewAll:hover {
+  background-color: var(--primary-color);
+  color: var(--white);
+}
+
+.categoriesGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.categoryItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  text-decoration: none;
+  gap: 12px;
+  transition: transform 0.2s ease;
+}
+
+.categoryItem:hover {
+  transform: translateY(-4px);
+}
+
+.categoryCircle {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background-color: #faf6f0;
+  border: 2px solid rgba(196, 154, 69, 0.32);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 16px rgba(45, 29, 10, 0.06);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.categoryItem:hover .categoryCircle {
+  border-color: var(--primary-color);
+  box-shadow: 0 10px 22px rgba(196, 154, 69, 0.2);
+}
+
+.categoryCircle img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.categoryName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-dark);
+  line-height: 1.3;
+}
+
 /* Explore Astrology Section */
 .astrologyExploreSection {
   background-color: var(--bg-color);
@@ -954,6 +1058,10 @@
 
 /* Responsive adjustments for page sections */
 @media (max-width: 992px) {
+  .categoriesGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
   .astrologyExploreGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1179,6 +1287,30 @@
   }
   .astrologyExploreCard {
     padding: 20px 18px;
+  }
+  .categoriesSection {
+    padding: 8px 0 8px;
+  }
+  .categoriesBox {
+    border-radius: 20px;
+    padding: 22px 16px 24px;
+  }
+  .categoriesHeader {
+    margin-bottom: 20px;
+  }
+  .categoriesTitle {
+    font-size: 22px;
+  }
+  .categoriesGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 10px;
+  }
+  .categoryCircle {
+    width: 76px;
+    height: 76px;
+  }
+  .categoryName {
+    font-size: 12px;
   }
 }
 

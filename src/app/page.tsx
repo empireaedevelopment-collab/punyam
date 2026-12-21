@@ -6,6 +6,15 @@ import { FaInstagram, FaYoutube, FaFacebook, FaWhatsapp, FaTelegram } from "reac
 import { getProducts } from "../lib/woocommerce";
 import HeroSlider from "../components/HeroSlider";
 
+const HOMEPAGE_CATEGORIES = [
+  { name: "Pooja Essentials", href: "/shop", image: "/product_2.png" },
+  { name: "Rudraksha & Malas", href: "/shop", image: "/product_1.png" },
+  { name: "Sacred Idols", href: "/shop", image: "/product_4.png" },
+  { name: "Incense & Dhoop", href: "/shop", image: "/product_3.png" },
+  { name: "Instant Astrology", href: "/astrology/instant-report", image: "/video_2.png" },
+  { name: "Consultations", href: "/consultation", image: "/avatar_1.png" },
+];
+
 export default async function Home() {
   let featuredProducts: any[] = [];
   try {
@@ -20,6 +29,35 @@ export default async function Home() {
     <div className={styles.main}>
       {/* HERO SECTION */}
       <HeroSlider />
+
+      {/* CATEGORIES SECTION */}
+      <section className={styles.categoriesSection} aria-label="Categories">
+        <div className="container">
+          <div className={styles.categoriesBox}>
+            <div className={styles.categoriesHeader}>
+              <div>
+                <div className={styles.sectionSubtitle}>BROWSE CATEGORIES</div>
+                <h2 className={styles.categoriesTitle}>Explore by Category</h2>
+              </div>
+              <Link href="/shop" className={styles.categoriesViewAll}>
+                <span>VIEW ALL</span>
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className={styles.categoriesGrid}>
+              {HOMEPAGE_CATEGORIES.map((category) => (
+                <Link key={category.name} href={category.href} className={styles.categoryItem}>
+                  <div className={styles.categoryCircle}>
+                    <img src={category.image} alt={category.name} />
+                  </div>
+                  <span className={styles.categoryName}>{category.name}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* EXPLORE STORE SECTION */}
       <section id="featured-products" className={`section-padding`}>
