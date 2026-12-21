@@ -10,7 +10,7 @@ export default function Footer() {
         <div className={styles.footerTop}>
           <div className={styles.footerBrand}>
             <Link href="/" className={styles.footerLogoLink}>
-              <img src="/logoo.jpeg" alt="Punyam Store" />
+              <img src="/logoo-cropped.png" alt="Punyam Store" width={728} height={276} />
             </Link>
             <p>Your trusted companion on the path of spirituality, culture and wisdom.</p>
           </div>

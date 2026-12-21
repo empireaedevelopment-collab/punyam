@@ -114,7 +114,7 @@ export default function Header() {
       <div className={`container ${styles.headerContainer}`}>
         <div className={styles.logo}>
           <Link href="/">
-            <img src="/logoo.jpeg" alt="Punyam Store" />
+            <img src="/logoo-cropped.png" alt="Punyam Store" width={728} height={276} />
           </Link>
         </div>
 
