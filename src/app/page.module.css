@@ -777,6 +777,65 @@
   color: var(--text-muted);
 }
 
+/* Explore Community Banner */
+.communityBannerSection {
+  padding: 12px 0 48px;
+}
+
+.communityBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 36px 40px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fffdf9 0%, #faf3e4 100%);
+  border: 1px solid rgba(196, 154, 69, 0.28);
+  box-shadow: 0 8px 24px rgba(45, 29, 10, 0.05);
+}
+
+.communityBannerContent {
+  max-width: 620px;
+}
+
+.communityBannerBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--primary-dark);
+  margin-bottom: 10px;
+}
+
+.communityBannerTitle {
+  font-family: var(--font-heading), serif;
+  font-size: 32px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin: 0 0 8px;
+  line-height: 1.2;
+}
+
+.communityBannerDesc {
+  font-size: 15px;
+  color: var(--text-muted);
+  line-height: 1.6;
+  margin: 0;
+}
+
+.communityBannerAction {
+  flex-shrink: 0;
+}
+
+.communityBannerBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
 /* Responsive adjustments for page sections */
 @media (max-width: 992px) {
   .heroTitle {
@@ -961,6 +1020,28 @@
     padding: 0;
   }
   .newsletterForm {
+    width: 100%;
+    justify-content: center;
+  }
+  .communityBannerSection {
+    padding: 8px 0 32px;
+  }
+  .communityBanner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+    padding: 24px 20px;
+  }
+  .communityBannerTitle {
+    font-size: 24px;
+  }
+  .communityBannerDesc {
+    font-size: 14px;
+  }
+  .communityBannerAction {
+    width: 100%;
+  }
+  .communityBannerBtn {
     width: 100%;
     justify-content: center;
   }

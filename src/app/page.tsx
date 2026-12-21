@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { Play, Star } from "lucide-react";
+import { Play, Star, Users, ArrowRight } from "lucide-react";
 import { FaInstagram, FaYoutube, FaFacebook, FaWhatsapp, FaTelegram } from "react-icons/fa";
 import { getProducts } from "../lib/woocommerce";
 import HeroSlider from "../components/HeroSlider";
@@ -20,6 +20,71 @@ export default async function Home() {
     <div className={styles.main}>
       {/* HERO SECTION */}
       <HeroSlider />
+
+      {/* EXPLORE STORE SECTION */}
+      <section id="featured-products" className={`section-padding`}>
+        <div className="container">
+          <div className={styles.sectionHeader}>
+            <div>
+              <div className={styles.sectionSubtitle}>PUNYAM STORE</div>
+              <h2 className={styles.sectionTitle}>Explore Store</h2>
+            </div>
+            <Link href="/shop" className="btn btn-outline">VIEW ALL PRODUCTS</Link>
+          </div>
+
+          <div className="product-slider">
+            {featuredProducts.slice(0, 4).map((product: any) => {
+              const productImage = product.images?.[0]?.src || "https://images.unsplash.com/photo-1605335949573-3e1150c95094?auto=format&fit=crop&q=80";
+              return (
+                <div key={product.id} className="hover-card" style={{ border: "1px solid var(--border-color)", borderRadius: "12px", padding: "16px", textAlign: "center", backgroundColor: "var(--white)", display: "flex", flexDirection: "column" }}>
+                  <Link href={`/products/${product.id}`} style={{ display: "block", height: "200px", borderRadius: "8px", marginBottom: "16px", overflow: "hidden", backgroundColor: "#f9f9f9" }}>
+                    <div style={{ height: "100%", width: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <img src={productImage} alt={product.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                    </div>
+                  </Link>
+                  <Link href={`/products/${product.id}`} style={{ textDecoration: 'none' }}>
+                    <h3 style={{ fontSize: "1.1rem", fontFamily: "var(--font-playfair)", marginBottom: "8px", minHeight: "40px", color: "var(--text-main)" }}>{product.name}</h3>
+                  </Link>
+                  <p style={{ color: "var(--primary-color)", fontWeight: "600", marginTop: "auto", marginBottom: "16px", fontSize: "1.1rem" }}>₹{parseFloat(product.price || "0").toLocaleString()}</p>
+                  <Link href={`/products/${product.id}`} className="btn btn-outline" style={{ width: "100%", fontSize: "0.85rem", padding: "10px", display: "inline-block", textAlign: "center", borderRadius: "6px" }}>
+                    VIEW DETAILS
+                  </Link>
+                </div>
+              );
+            })}
+            
+            {featuredProducts.length === 0 && (
+              <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px", color: "var(--text-muted)" }}>
+                Products are currently being updated. Please check back later.
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* EXPLORE COMMUNITY BANNER */}
+      <section className={styles.communityBannerSection} aria-label="Explore Community">
+        <div className="container">
+          <div className={styles.communityBanner}>
+            <div className={styles.communityBannerContent}>
+              <div className={styles.communityBannerBadge}>
+                <Users size={15} aria-hidden="true" />
+                <span>PUNYAM COMMUNITY</span>
+              </div>
+              <h2 className={styles.communityBannerTitle}>Explore Community</h2>
+              <p className={styles.communityBannerDesc}>
+                Connect with fellow seekers, join spiritual discussions, volunteer, and support our sacred mission together.
+              </p>
+            </div>
+            <div className={styles.communityBannerAction}>
+              <Link href="/community" className={`btn btn-primary ${styles.communityBannerBtn}`}>
+                <span>EXPLORE COMMUNITY</span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* LATEST VIDEOS SECTION */}
       <section className={`section-padding ${styles.videosSection}`}>
@@ -69,47 +134,6 @@ export default async function Home() {
               <h3 className={styles.videoTitle}>Importance of Our Culture</h3>
               <p className={styles.videoMeta}>1.8K views • 1 week ago</p>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* FEATURED PRODUCTS SECTION */}
-      <section id="featured-products" className={`section-padding`}>
-        <div className="container">
-          <div className={styles.sectionHeader}>
-            <div>
-              <div className={styles.sectionSubtitle}>FEATURED PRODUCTS</div>
-              <h2 className={styles.sectionTitle}>Shop the Best</h2>
-            </div>
-            <Link href="/shop" className="btn btn-outline">VIEW ALL PRODUCTS</Link>
-          </div>
-
-          <div className="product-slider">
-            {featuredProducts.slice(0, 4).map((product: any) => {
-              const productImage = product.images?.[0]?.src || "https://images.unsplash.com/photo-1605335949573-3e1150c95094?auto=format&fit=crop&q=80";
-              return (
-                <div key={product.id} className="hover-card" style={{ border: "1px solid var(--border-color)", borderRadius: "12px", padding: "16px", textAlign: "center", backgroundColor: "var(--white)", display: "flex", flexDirection: "column" }}>
-                  <Link href={`/products/${product.id}`} style={{ display: "block", height: "200px", borderRadius: "8px", marginBottom: "16px", overflow: "hidden", backgroundColor: "#f9f9f9" }}>
-                    <div style={{ height: "100%", width: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <img src={productImage} alt={product.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
-                    </div>
-                  </Link>
-                  <Link href={`/products/${product.id}`} style={{ textDecoration: 'none' }}>
-                    <h3 style={{ fontSize: "1.1rem", fontFamily: "var(--font-playfair)", marginBottom: "8px", minHeight: "40px", color: "var(--text-main)" }}>{product.name}</h3>
-                  </Link>
-                  <p style={{ color: "var(--primary-color)", fontWeight: "600", marginTop: "auto", marginBottom: "16px", fontSize: "1.1rem" }}>₹{parseFloat(product.price || "0").toLocaleString()}</p>
-                  <Link href={`/products/${product.id}`} className="btn btn-outline" style={{ width: "100%", fontSize: "0.85rem", padding: "10px", display: "inline-block", textAlign: "center", borderRadius: "6px" }}>
-                    VIEW DETAILS
-                  </Link>
-                </div>
-              );
-            })}
-            
-            {featuredProducts.length === 0 && (
-              <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px", color: "var(--text-muted)" }}>
-                Products are currently being updated. Please check back later.
-              </div>
-            )}
           </div>
         </div>
       </section>
