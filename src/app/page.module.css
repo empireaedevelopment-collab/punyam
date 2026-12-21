@@ -545,51 +545,99 @@
 }
 
 /* Connect Section */
+.connectSection {
+  background: linear-gradient(180deg, #faf6f0 0%, #f5ede0 100%);
+  border-top: 1px solid rgba(196, 154, 69, 0.16);
+  border-bottom: 1px solid rgba(196, 154, 69, 0.16);
+}
+
+.connectContainer {
+  display: flex;
+  align-items: center;
+  gap: 40px;
+}
+
 .connectInfo {
   width: 30%;
-  padding-right: 40px;
 }
 
 .connectInfo p {
-  margin: 16px 0 24px;
+  margin: 14px 0 24px;
   color: var(--text-muted);
   font-size: 15px;
+  line-height: 1.6;
+}
+
+.followBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .connectGrid {
   width: 70%;
-  display: flex;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .socialCard {
-  flex: 1;
   background: var(--white);
-  padding: 30px 20px;
+  border: 1px solid rgba(196, 154, 69, 0.22);
+  padding: 24px 14px;
   text-align: center;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.03);
-  transition: transform 0.3s;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(45, 29, 10, 0.04);
+  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .socialCard:hover {
-  transform: translateY(-5px);
+  transform: translateY(-4px);
+  box-shadow: 0 12px 24px rgba(45, 29, 10, 0.08);
+  border-color: var(--primary-color);
+}
+
+.socialIconWrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: #faf3e4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
 }
 
 .socialIcon {
-  color: var(--primary-color);
-  margin-bottom: 16px;
+  color: var(--primary-dark);
 }
 
 .socialCard h4 {
-  font-size: 16px;
-  font-family: 'Inter', sans-serif;
-  margin-bottom: 4px;
+  font-size: 15px;
+  font-family: var(--font-heading), serif;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin: 0 0 4px;
 }
 
 .socialCard p {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text-muted);
+  margin: 0 0 12px;
+}
+
+.socialAction {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary-dark);
 }
 
 /* Testimonials */
@@ -912,12 +960,17 @@
   .heroTitle {
     font-size: 48px;
   }
+  .connectContainer {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 28px;
+  }
   .connectInfo {
-    width: 40%;
+    width: 100%;
   }
   .connectGrid {
-    width: 60%;
-    flex-wrap: wrap;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -1062,9 +1115,13 @@
   }
   .connectInfo {
     width: 100%;
-    padding-right: 0;
-    margin-bottom: 30px;
+    margin-bottom: 4px;
     text-align: center;
+  }
+  .followBtn {
+    width: 100%;
+    max-width: 260px;
+    justify-content: center;
   }
   .connectGrid {
     width: 100%;

@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { Play, Star, Users, ArrowRight, FileText, Video, Sun } from "lucide-react";
+import { Play, Star, Users, ArrowRight, ArrowUpRight, FileText, Video, Sun } from "lucide-react";
 import { FaInstagram, FaYoutube, FaFacebook, FaWhatsapp, FaTelegram } from "react-icons/fa";
 import { getProducts } from "../lib/woocommerce";
 import HeroSlider from "../components/HeroSlider";
@@ -196,40 +196,75 @@ export default async function Home() {
       </section>
 
       {/* CONNECT SECTION */}
-      <section className={`section-padding ${styles.connectSection}`}>
-        <div className="container flex">
+      <section className={`section-padding ${styles.connectSection}`} aria-label="Stay Connected">
+        <div className={`container ${styles.connectContainer}`}>
           <div className={styles.connectInfo}>
             <div className={styles.sectionSubtitle}>STAY CONNECTED</div>
             <h2 className={styles.sectionTitle}>Connect With Us</h2>
-            <p>Follow us on social media and be a part of our spiritual journey.</p>
-            <button className={`btn btn-outline ${styles.followBtn}`}>FOLLOW US</button>
+            <p>
+              Follow Punyam across our official channels for daily panchang updates, temple yatra highlights, and community announcements.
+            </p>
+            <Link href="/community" className={`btn btn-primary ${styles.followBtn}`}>
+              <span>JOIN COMMUNITY</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
           </div>
           <div className={styles.connectGrid}>
-            <div className={styles.socialCard}>
-              <FaInstagram className={styles.socialIcon} size={32} />
+            <Link href="/community" className={styles.socialCard} aria-label="Instagram @punyam.store">
+              <div className={styles.socialIconWrap}>
+                <FaInstagram className={styles.socialIcon} size={24} aria-hidden="true" />
+              </div>
               <h4>Instagram</h4>
               <p>@punyam.store</p>
-            </div>
-            <div className={styles.socialCard}>
-              <FaYoutube className={styles.socialIcon} size={32} />
+              <span className={styles.socialAction}>
+                <span>Follow</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </span>
+            </Link>
+            <Link href="/community" className={styles.socialCard} aria-label="YouTube Punyam Official">
+              <div className={styles.socialIconWrap}>
+                <FaYoutube className={styles.socialIcon} size={24} aria-hidden="true" />
+              </div>
               <h4>YouTube</h4>
               <p>Punyam Official</p>
-            </div>
-            <div className={styles.socialCard}>
-              <FaFacebook className={styles.socialIcon} size={32} />
+              <span className={styles.socialAction}>
+                <span>Subscribe</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </span>
+            </Link>
+            <Link href="/community" className={styles.socialCard} aria-label="Facebook @punyam.store">
+              <div className={styles.socialIconWrap}>
+                <FaFacebook className={styles.socialIcon} size={24} aria-hidden="true" />
+              </div>
               <h4>Facebook</h4>
               <p>@punyam.store</p>
-            </div>
-            <div className={styles.socialCard}>
-              <FaWhatsapp className={styles.socialIcon} size={32} />
+              <span className={styles.socialAction}>
+                <span>Follow</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </span>
+            </Link>
+            <Link href="/community" className={styles.socialCard} aria-label="WhatsApp Join Channel">
+              <div className={styles.socialIconWrap}>
+                <FaWhatsapp className={styles.socialIcon} size={24} aria-hidden="true" />
+              </div>
               <h4>WhatsApp</h4>
-              <p>Join Channel</p>
-            </div>
-            <div className={styles.socialCard}>
-              <FaTelegram className={styles.socialIcon} size={32} />
+              <p>Official Channel</p>
+              <span className={styles.socialAction}>
+                <span>Join Channel</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </span>
+            </Link>
+            <Link href="/community" className={styles.socialCard} aria-label="Telegram Punyam Community">
+              <div className={styles.socialIconWrap}>
+                <FaTelegram className={styles.socialIcon} size={24} aria-hidden="true" />
+              </div>
               <h4>Telegram</h4>
               <p>Punyam Community</p>
-            </div>
+              <span className={styles.socialAction}>
+                <span>Join Group</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </span>
+            </Link>
           </div>
         </div>
       </section>
